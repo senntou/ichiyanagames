@@ -9,6 +9,7 @@
   var CFG = {
     DPR_MAX: 2,
     DT_MAX: 0.05,
+    AUTO_Q_FPS: 42,           // 遊んでいる間これを下回る fps が 6 秒続いたら画質を自動で 1 段下げる
     SAVE_KEY: 'miruyanagi.save.v1',
 
     // ハンドル（核）
@@ -21,6 +22,9 @@
     COAST_DECAY: 4.5,         // 手を離したあとの惰性の減衰 (1/秒)
     VIS_FOLLOW: 26,           // 見た目の角度が入力に追従する速さ
     KEY_STEP: Math.PI / 2,    // キーボード: 1 押しで回る角度
+    KEY_GAP_MAX: 0.6,         // キーボード: これより間が空いたら打ち直し（テンポを測り直す）
+    KEY_START_RPS: 1.25,      // キーボード: 打ち始めの回転/秒（2 打目からは打鍵の間隔から推定）
+    KEY_LEAD: 0.3,            // キーボード: 溜まった分を取り戻す強さ（大きいほど遅れが少なく、むらが大きい）
     MIN_CRANK_SPD: 0.25,      // これ以上で「回している」扱い
 
     // リズム帯・熱
@@ -185,7 +189,7 @@
   function defaultSave() {
     return { day: 1, money: 0, up: { blade: 0, handle: 0, scale: 0, lid: 0, beans: 0 },
       total: { sales: 0, served: 0, starsSum: 0, perfect: 0 }, seen: {}, cleared: false,
-      best: { daySales: 0, maxDay: 0, bestAvg: 0 }, mute: false, quality: 0 };
+      best: { daySales: 0, maxDay: 0, bestAvg: 0 }, mute: false, quality: 0, qualityManual: false };
   }
   function loadSave() {
     var s = defaultSave();
@@ -200,7 +204,7 @@
           for (k in s.total) if (o.total && isFinite(o.total[k])) s.total[k] = +o.total[k];
           for (k in s.best) if (o.best && isFinite(o.best[k])) s.best[k] = +o.best[k];
           if (o.seen && typeof o.seen === 'object') s.seen = o.seen;
-          s.cleared = !!o.cleared; s.mute = !!o.mute; s.quality = clamp(o.quality | 0, 0, 2);
+          s.cleared = !!o.cleared; s.mute = !!o.mute; s.quality = clamp(o.quality | 0, 0, 2); s.qualityManual = !!o.qualityManual;
         }
       }
     } catch (e) { /* file:// で保存できなくても続行 */ }
@@ -242,7 +246,7 @@
   var canvas = document.getElementById('game');
   var ctx = canvas.getContext('2d');
   var DPR = 1, vscale = 1, offX = 0, offY = 0, cssW = 1280, cssH = 720;
-  var QUALITY = [{ name: '高', k: 1 }, { name: '中', k: 0.75 }, { name: '低', k: 0.5 }];
+  var QUALITY = [{ name: '高', k: 1, bg: 30 }, { name: '中', k: 0.75, bg: 20 }, { name: '低', k: 0.5, bg: 15 }];   // bg = 背景を描き直す回数/秒
   var quality = clamp(save.quality | 0, 0, 2);
   function resize() {
     cssW = Math.max(1, root.innerWidth || 1280); cssH = Math.max(1, root.innerHeight || 720);
@@ -250,6 +254,7 @@
     canvas.width = Math.max(1, Math.round(cssW * DPR)); canvas.height = Math.max(1, Math.round(cssH * DPR));
     vscale = Math.min(cssW / W, cssH / H);
     offX = (cssW - W * vscale) / 2; offY = (cssH - H * vscale) / 2;
+    A('setBackgroundRate', QUALITY[quality].bg);
   }
   function toLogical(cx, cy) { return { x: (cx - offX) / vscale, y: (cy - offY) / vscale }; }
 
@@ -261,7 +266,7 @@
   var P = null;                // 営業日の状態
   var cu = null, Wk = null;    // 今の客・作業
   var K = { target: 0, vis: 0, spd: 0, debt: 0, pending: 0, dragging: false, lastA: 0, rhythm: 0, heat: 0, overheat: false,
-            jam: 0, keyUntil: 0, keyIdx: -1, keyRem: 0, lastTick: 0, idle: 0, warned: 0 };
+            jam: 0, keyUntil: 0, keyIdx: -1, keyRem: 0, keyDir: 0, keyRate: 0, keyLast: -9, lastTick: 0, idle: 0, warned: 0 };
   var fx = [], toasts = [], shake = 0, flash = 0, flashCol = '#fff';
   var mouse = { x: -999, y: -999, down: false, id: null, mode: null };
   var keys = {};
@@ -376,6 +381,8 @@
       K.spd += (raw - K.spd) * (1 - Math.exp(-dt / CFG.SPD_TAU));
     } else {
       rot = K.spd * TAU * dt;                 // 惰性
+      // キーボードの打鍵の合間に惰性で回った分は、次の 1 打から差し引く（1 打 = 1/4 回転を保つ）
+      if (K.keyDir && rot * K.keyDir > 0 && now - K.keyLast < CFG.KEY_GAP_MAX) K.keyRem = Math.max(-CFG.KEY_STEP, K.keyRem * K.keyDir - Math.abs(rot)) * K.keyDir;
       K.spd *= Math.exp(-CFG.COAST_DECAY * dt);
       if (Math.abs(K.spd) < 0.03) K.spd = 0;
       if (!active) { rot = 0; K.spd = 0; }
@@ -849,10 +856,9 @@
         keys[low] = true; keys[k] = true;
         if (arrow[k] != null) {
           var idx = arrow[k];
-          if (K.keyIdx < 0) K.keyRem = (K.keyRem || 0) + CFG.KEY_STEP;
-          else if (idx === (K.keyIdx + 1) % 4) K.keyRem = (K.keyRem || 0) + CFG.KEY_STEP;
-          else if (idx === (K.keyIdx + 3) % 4) K.keyRem = (K.keyRem || 0) - CFG.KEY_STEP;
-          K.keyIdx = idx; K.keyUntil = now + 0.15;
+          if (K.keyIdx < 0 || idx === (K.keyIdx + 1) % 4) keyBeat(1);
+          else if (idx === (K.keyIdx + 3) % 4) keyBeat(-1);
+          K.keyIdx = idx;
         }
         if (low === 'e') { if (Wk.stones.length) flickStone(0); }
       }
@@ -861,12 +867,33 @@
     if (k === 'Enter' || k === ' ') { if (primaryCb) { sfx('click'); primaryCb(); } }
     if (scene === 'howto' && (low === 'Escape' || k === 'Backspace')) howtoBack();
   }
+  // キーボードで回す: 1 打で 1/4 回転ぶんを「溜め」、打鍵の間隔から測ったテンポで連続的に回して消化する。
+  // 溜まりすぎたら少し速く、減ったら少し遅く回して、打鍵に遅れず、かつ一定の速さになるようにする。
+  function keyBeat(dir) {
+    var gap = now - K.keyLast, fresh = dir !== K.keyDir || gap > CFG.KEY_GAP_MAX;
+    K.keyLast = now;
+    if (fresh) {
+      K.keyDir = dir; K.keyRem = 0;
+      K.keyRate = Math.max(Math.abs(K.spd), CFG.KEY_START_RPS) * TAU;
+    } else if (gap > 0.03) {
+      K.keyRate += (Math.min(CFG.KEY_STEP / gap, CFG.SPD_MAX * TAU) - K.keyRate) * 0.5;
+    }
+    K.keyRem = Math.min(3 * CFG.KEY_STEP, K.keyRem * dir + CFG.KEY_STEP) * dir;
+  }
+  function drainKeys(dt) {
+    if (K.jam > 0 || K.overheat) { K.keyRem = 0; return; }
+    var b = K.keyRem * K.keyDir;
+    if (!(b > 0)) { if (now - K.keyLast > CFG.KEY_GAP_MAX) K.keyRem = 0; return; }
+    var u = b / CFG.KEY_STEP, v = K.keyRate * clamp(1 - CFG.KEY_LEAD * 0.5 + CFG.KEY_LEAD * u, 0.6, 1.8);
+    var m = Math.min(b, v * dt) * K.keyDir;
+    K.keyRem -= m; K.pending += m; K.keyUntil = now + 1e-4;   // この 1 フレームだけ「回している」
+  }
   function onKeyUp(e) {
     var k = e.key, low = k.length === 1 ? k.toLowerCase() : k;
     delete keys[low]; delete keys[k];
   }
   function toggleMute() { var m = S('toggleMute'); save.mute = !!m; doSave(); }
-  function cycleQuality() { quality = (quality + 1) % QUALITY.length; save.quality = quality; doSave(); resize(); toast('画質: ' + QUALITY[quality].name, W / 2, 80, '#fff', 22, 1.2); }
+  function cycleQuality() { quality = (quality + 1) % QUALITY.length; save.quality = quality; save.qualityManual = true; doSave(); resize(); toast('画質: ' + QUALITY[quality].name, W / 2, 80, '#fff', 22, 1.2); }
   function toggleFullscreen() {
     try {
       var d = document;
@@ -928,20 +955,24 @@
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
+  // ぼかし影の代わり（shadowBlur は古い GPU で重い）。少し広げた薄い形と、ずらした形を重ねる
+  function fakeShadow(x, y, w, h, r, dy, a) {
+    ctx.fillStyle = 'rgba(30,15,5,' + (a * 0.35).toFixed(3) + ')'; rr(x - 2, y + dy - 1, w + 4, h + 4, r + 2); ctx.fill();
+    ctx.fillStyle = 'rgba(30,15,5,' + (a * 0.6).toFixed(3) + ')'; rr(x, y + dy, w, h, r); ctx.fill();
+  }
   function panel(x, y, w, h, fill, stroke, r) {
-    ctx.save(); ctx.shadowColor = 'rgba(30,15,5,0.35)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
-    rr(x, y, w, h, r == null ? 14 : r); ctx.fillStyle = fill || 'rgba(251,243,223,0.92)'; ctx.fill(); ctx.restore();
+    fakeShadow(x, y, w, h, r == null ? 14 : r, 4, 0.35);
+    rr(x, y, w, h, r == null ? 14 : r); ctx.fillStyle = fill || 'rgba(251,243,223,0.92)'; ctx.fill();
     if (stroke !== false) { rr(x, y, w, h, r == null ? 14 : r); ctx.lineWidth = 3; ctx.strokeStyle = stroke || C.woodDark; ctx.stroke(); }
   }
   function btn(id, label, x, y, w, h, cb, o) {
     o = o || {};
     var hov = !o.off && inRect(mouse, { x: x, y: y, w: w, h: h });
     if (hov) cursor = 'pointer';
-    ctx.save();
-    ctx.shadowColor = 'rgba(30,15,5,0.4)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = hov ? 2 : 4;
+    fakeShadow(x, y + (hov ? 1 : 0), w, h, h * 0.28, hov ? 2 : 4, 0.4);
     rr(x, y + (hov ? 1 : 0), w, h, h * 0.28);
     ctx.fillStyle = o.off ? '#9a8a78' : o.primary ? (hov ? '#f4c862' : C.gold) : (hov ? '#a77248' : C.wood);
-    ctx.fill(); ctx.restore();
+    ctx.fill();
     rr(x, y + (hov ? 1 : 0), w, h, h * 0.28); ctx.lineWidth = 3; ctx.strokeStyle = C.woodDark; ctx.stroke();
     T(label, x + w / 2, y + h / 2 + (hov ? 1 : 0), o.size || Math.min(28, h * 0.46), o.primary ? C.ink : '#fff7e6', 'center');
     btns.push({ id: id, x: x, y: y, w: w, h: h, cb: cb, off: o.off });
@@ -1152,9 +1183,8 @@
   function drawBubble(t) {
     if (!cu || !cu.line || cu.x < 20) return;
     var lines = wrapText(cu.line, 316, 19, 'bold'), lh = 26, h = lines.length * lh + 22, x = 24, y = 246, w = 360;
-    ctx.save();
-    ctx.shadowColor = 'rgba(30,15,5,0.3)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
-    rr(x, y, w, h, 16); ctx.fillStyle = '#fffaf0'; ctx.fill(); ctx.restore();
+    fakeShadow(x, y, w, h, 16, 3, 0.3);
+    rr(x, y, w, h, 16); ctx.fillStyle = '#fffaf0'; ctx.fill();
     ctx.beginPath(); ctx.moveTo(cu.x - 30, y + h - 2); ctx.lineTo(cu.x + 10, y + h - 2); ctx.lineTo(cu.x - 10, y + h + 18); ctx.closePath(); ctx.fillStyle = '#fffaf0'; ctx.fill();
     rr(x, y, w, h, 16); ctx.lineWidth = 3; ctx.strokeStyle = C.woodDark; ctx.stroke();
     ctx.fillStyle = '#fffaf0'; ctx.fillRect(cu.x - 28, y + h - 4, 36, 6);
@@ -1211,8 +1241,8 @@
   function drawBgFor(t, day, ph) { A('drawBackground', ctx, t, { dayPhase: ph == null ? 0.2 : ph, day: Math.min(day || 1, 7), dark: 0 }); }
   var newConfirm = 0;
   function resetRun() {
-    var keep = { best: save.best, seen: save.seen, mute: save.mute, quality: save.quality, cleared: save.cleared };
-    save = defaultSave(); save.best = keep.best; save.seen = keep.seen; save.mute = keep.mute; save.quality = keep.quality; save.cleared = keep.cleared;
+    var keep = { best: save.best, seen: save.seen, mute: save.mute, quality: save.quality, qualityManual: save.qualityManual, cleared: save.cleared };
+    save = defaultSave(); save.best = keep.best; save.seen = keep.seen; save.mute = keep.mute; save.quality = keep.quality; save.qualityManual = keep.qualityManual; save.cleared = keep.cleared;
     doSave();
   }
   function beginRun() { S('init'); sfx('start'); S('music', true); go('dayintro'); }
@@ -1394,7 +1424,7 @@
         Wk.pouring = !!(anyMode('bag') || keys[' '] || Wk.botPour);
         Wk.scooping = !!(anyMode('scoop') || keys.x) && !Wk.pouring;
       }
-      if (K.keyRem) { var m = 3 * TAU * dt, c = clamp(K.keyRem, -m, m); K.keyRem -= c; K.pending += c; K.keyUntil = now + 0.12; }
+      drainKeys(dt);
       applyHeldKeys(dt);
       updatePlay(dt);
       if (P.phase === 'result' && P.last && !P.last.timeout) resultSfx();
@@ -1432,12 +1462,27 @@
     canvas.className = c;
   }
 
+  // 重い PC 向け: 遊んでいる間の fps が続けて低ければ、画質を 1 段ずつ自動で下げる（手で画質を選んだら以後はしない）
+  var AQ = { n: 0, sum: 0, slow: 0 };
+  function autoQuality(raw) {
+    if (save.qualityManual || quality >= QUALITY.length - 1 || paused || (scene !== 'play' && scene !== 'title')) { AQ.n = AQ.sum = 0; return; }
+    AQ.n++; AQ.sum += Math.min(raw, 0.1);
+    if (AQ.sum < 3) return;
+    var fps = AQ.n / AQ.sum;
+    AQ.n = AQ.sum = 0;
+    AQ.slow = fps < CFG.AUTO_Q_FPS ? AQ.slow + 1 : 0;
+    if (AQ.slow < 2) return;
+    AQ.slow = 0;
+    quality++; save.quality = quality; doSave(); resize();
+    toast('重いので画質を「' + QUALITY[quality].name + '」にしました（Q で変更）', W / 2, 80, '#fff', 20, 2.4);
+  }
   function frame(ts) {
     requestAnimationFrame(frame);
     if (document.hidden) { last = 0; return; }
     if (!last) last = ts;
-    var rdt = Math.min(CFG.DT_MAX, (ts - last) / 1000); last = ts;
+    var raw = (ts - last) / 1000, rdt = Math.min(CFG.DT_MAX, raw); last = ts;
     now += rdt;
+    autoQuality(raw);
     try {
       step(rdt * timeScale);
       render(now);

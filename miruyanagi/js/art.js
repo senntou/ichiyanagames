@@ -1006,11 +1006,30 @@
     ctx.drawImage(scratch.cv, 0, 0, pw, ph, bx, by, bw, bh);
   }
 
+  // 背景は全面の合成（部屋・色かぶり・ランプの光・停電の暗さ）が重なって GPU に重いので、
+  // 画面解像度の canvas に描いておき、BG.hz 回/秒だけ描き直す（それ以外のフレームは 1 枚貼るだけ）。
+  // 振り子・ほこり・炎など背景の動きはこの間隔でコマ送りになる。時間帯・停電・日が大きく変わったら即描き直す。
+  var BG = { cv: null, x: null, s: 0, t: -1, ph: -1, dark: -1, day: -1, hz: 30 };
+  function setBackgroundRate(hz) { BG.hz = Math.max(0, num(hz, 30)); BG.t = -1; }
   function drawBackground(ctx, t, o) {
     o = o || {};
     t = num(t, 0);
     var ph = clamp(num(o.dayPhase, 0.3), 0, 1.3), dark = clamp(num(o.dark, 0), 0, 1), day = Math.max(1, Math.round(num(o.day, 1)));
     lastDark = dark; lastPhase = ph;
+    if (!(BG.hz > 0) || typeof document === 'undefined') { paintBackground(ctx, t, ph, dark, day); return; }
+    var s = Math.min(2, Math.max(1, Math.round(devScale(ctx) * 4) / 4));
+    if (!BG.cv || BG.s !== s) { BG.cv = makeCanvas(W * s, H * s); BG.x = BG.cv.getContext('2d'); BG.s = s; BG.t = -1; }
+    if (BG.t < 0 || t < BG.t || t - BG.t >= 1 / BG.hz - 1e-4 || day !== BG.day || Math.abs(ph - BG.ph) > 0.05 || Math.abs(dark - BG.dark) > 0.04) {
+      var x = BG.x;
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+      x.clearRect(0, 0, BG.cv.width, BG.cv.height);
+      x.setTransform(s, 0, 0, s, 0, 0);
+      paintBackground(x, t, ph, dark, day);
+      BG.t = t; BG.ph = ph; BG.dark = dark; BG.day = day;
+    }
+    ctx.drawImage(BG.cv, 0, 0, W, H);
+  }
+  function paintBackground(ctx, t, ph, dark, day) {
     var sky = skyAt(ph), i;
     ctx.save();
     drawOutside(ctx, t, sky);
@@ -1258,36 +1277,56 @@
   }
 
   // ================================================================ 一柳
-  // 茶髪・センター分け・天然パーマ（くるくる、ふわっとしたボリューム）
-  var HAIR = '#9a6236', HAIR_D = '#6b3e1e', HAIR_HI = '#d39a5e', HAIR_BACK = '#83522c';
+  // 茶髪・ふわっとしたセンターパート（直毛寄り）＋ 横は刈り上げのツーブロック
+  // HAIR_BUZZ は刈り上げ部（地肌が少し透ける短い毛＝髪色と肌色の中間）
+  var HAIR = '#9a6236', HAIR_D = '#6b3e1e', HAIR_HI = '#d39a5e', HAIR_BUZZ = '#c2966b';
   // 円と多角形の和集合を「墨の輪郭 → 塗り」で描く（重なりの内側の線は塗りで消える）
   function inkUnion(ctx, build, fill, lw) {
     ctx.beginPath(); build();
     ctx.lineJoin = 'round'; ctx.strokeStyle = SUMI; ctx.lineWidth = lw; ctx.stroke();
     ctx.fillStyle = fill; ctx.fill();
   }
-  function curl(ctx, x, y, r) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
-  // 毛の渦（天パの質感）
-  function curlMarks(ctx, pts, col, lw) {
-    ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round';
-    for (var i = 0; i < pts.length; i++) { var c = pts[i]; ctx.beginPath(); ctx.arc(c[0], c[1], c[2], c[3], c[3] + 3.6); ctx.stroke(); }
+  // 前髪の下端（右半分）。外側の段差の角 → 毛先 → … → 分け目 の順。[制御x, 制御y, 点x, 点y, 毛先なら 1]
+  var BANG_R = [
+    [0.575, -0.07, 0.535, -0.02, 1], [0.5, -0.06, 0.455, -0.12, 0],
+    [0.45, -0.07, 0.405, -0.06, 1], [0.38, -0.12, 0.315, -0.19, 0],
+    [0.31, -0.15, 0.225, -0.2, 1], [0.15, -0.44, 0, -0.49, 0]
+  ];
+  // ふわっとセンターパートの外形＋前髪の下端（左右対称、毛先だけ揺れる）
+  // tip(k) は毛先 k の横揺れ（右は k = 0..、左は k = 100..）。dy で全体を下へずらす（落ち影用）
+  function hairTopPath(ctx, tip, dy) {
+    var i, n = BANG_R.length, c, p, sc, sp;
+    ctx.moveTo(-0.56, -0.12 + dy);
+    ctx.bezierCurveTo(-0.65, -0.3 + dy, -0.62, -0.6 + dy, -0.37, -0.72 + dy);
+    ctx.quadraticCurveTo(-0.15, -0.82 + dy, -0.01, -0.665 + dy);
+    ctx.quadraticCurveTo(0.15, -0.82 + dy, 0.37, -0.72 + dy);
+    ctx.bezierCurveTo(0.62, -0.6 + dy, 0.65, -0.3 + dy, 0.56, -0.12 + dy);
+    // 右: 外 → 分け目
+    for (i = 0; i < n; i++) {
+      c = BANG_R[i]; sc = c[4] ? tip(i) : 0;
+      ctx.quadraticCurveTo(c[0] + sc * 0.5, c[1] + dy, c[2] + sc, c[3] + dy + Math.abs(sc) * 0.3);
+    }
+    // 左: 分け目 → 外（右の鏡像を逆順に。揺れの向きは左右で同じ）
+    for (i = n - 1; i >= 0; i--) {
+      c = BANG_R[i]; p = i ? BANG_R[i - 1] : [0, 0, 0.56, -0.12, 0];
+      sc = c[4] ? tip(i + 100) : 0; sp = p[4] ? tip(i - 1 + 100) : 0;
+      ctx.quadraticCurveTo(-c[0] + sc * 0.5, c[1] + dy, -p[2] + sp, p[3] + dy + Math.abs(sp) * 0.3);
+    }
+    ctx.closePath();
+  }
+  // 横の刈り上げ（右側。sg = -1 で左）。顔の輪郭より少し外まで
+  function buzzPath(ctx, sg, w) {
+    ctx.moveTo(sg * 0.44, -0.3);
+    ctx.arc(0, 0, 0.53, sg > 0 ? -0.6 : PI + 0.6, sg > 0 ? 0.27 : PI - 0.27, sg < 0);
+    ctx.quadraticCurveTo(sg * (0.53 - w), 0.04, sg * (0.53 - w), -0.3);
+    ctx.closePath();
   }
   function ichiHead(ctx, e) {
     var t = e.t, L = e.L, i, sway = e.sway || 0, bnc = e.bounce || 0;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    var fl = function (i) { return Math.sin(t * 2.4 + i * 1.7) * 0.006 + sway * 0.02 * (i % 2 ? 1 : -1) + bnc * Math.sin(i * 2.1) * 0.02; };
-    // 後ろのふくらみ（顔の外側にはみ出すくせ毛）
-    inkUnion(ctx, function () {
-      curl(ctx, 0, -0.06, 0.56);
-      for (i = 0; i <= 12; i++) {
-        var a = PI * 0.8 + i / 12 * PI * 1.4, r = 0.13 + hash(i * 3.3) * 0.045;
-        curl(ctx, Math.cos(a) * 0.56 + fl(i), -0.06 + Math.sin(a) * 0.55 + fl(i + 4), r);
-      }
-      curl(ctx, -0.55 + fl(20), 0.16, 0.12); curl(ctx, 0.56 + fl(21), 0.16, 0.12);
-      curl(ctx, -0.5, 0.3, 0.09); curl(ctx, 0.51, 0.3, 0.09);
-    }, HAIR_BACK, 0.06);
-    curlMarks(ctx, [[-0.6, 0.12, 0.05, 0.5], [0.62, 0.1, 0.05, 2.2], [-0.52, 0.3, 0.04, 1], [0.55, 0.3, 0.04, 2]], HAIR_D, 0.022);
-    // 顔
+    // 毛先の揺れ（直毛なので小さく。体の横揺れ・リズムで少し遅れて振れる）
+    var tip = function (k) { return Math.sin(t * 2.4 + k * 1.3) * 0.007 - sway * 0.02 + bnc * Math.sin(k * 2.1) * 0.015; };
+    // 顔（後ろ髪は刈り上げなので顔の外にはみ出さない）
     ctx.beginPath(); ctx.arc(0, 0, 0.5, 0, TAU); ctx.fillStyle = SKIN; ctx.fill();
     ctx.strokeStyle = SUMI; ctx.lineWidth = 0.045; ctx.stroke();
     // 表情（陽気。いつも口角が上がっている）
@@ -1310,41 +1349,55 @@
       ctx.strokeStyle = 'rgba(80,130,170,0.8)'; ctx.lineWidth = 0.015; ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.9)'; circle(ctx, L + 0.05 + br * 0.4, 0.17 - br * 0.4, br * 0.22); ctx.fill();
     }
-    // 前髪: センター分け。分け目から左右へふわっと流れ、毛先はくるん
-    var b2 = Math.sin(t * 1.9) * 0.01 + sway * 0.015;
-    inkUnion(ctx, function () {
-      ctx.moveTo(-0.53, 0.12);
-      ctx.arc(0, -0.05, 0.55, PI * 0.94, PI * 2.06, false);
-      ctx.lineTo(0.53, 0.12);
-      var R = [[0.53, 0.12], [0.47, -0.02], [0.36, -0.1], [0.22, -0.2], [0.05, -0.36]];
-      for (i = 1; i < R.length; i++) ctx.quadraticCurveTo((R[i - 1][0] + R[i][0]) / 2 + 0.03, (R[i - 1][1] + R[i][1]) / 2 + 0.07 + b2, R[i][0], R[i][1]);
-      ctx.lineTo(-0.04, -0.36);
-      var Lp = [[-0.04, -0.36], [-0.21, -0.2], [-0.35, -0.1], [-0.46, -0.02], [-0.53, 0.12]];
-      for (i = 1; i < Lp.length; i++) ctx.quadraticCurveTo((Lp[i - 1][0] + Lp[i][0]) / 2 - 0.03, (Lp[i - 1][1] + Lp[i][1]) / 2 + 0.07 + b2, Lp[i][0], Lp[i][1]);
-      ctx.closePath();
-      // 上のくせ毛
-      for (i = 0; i <= 8; i++) { var a = PI * 1.08 + i / 8 * PI * 0.84; curl(ctx, Math.cos(a) * 0.52 + fl(i + 30), -0.06 + Math.sin(a) * 0.5 + fl(i + 40), 0.11 + hash(i + 7) * 0.035); }
-      // こめかみの巻き毛
-      curl(ctx, -0.47, 0.06 + b2, 0.085); curl(ctx, 0.48, 0.06 + b2, 0.085);
-      curl(ctx, -0.36, -0.07 + b2, 0.07); curl(ctx, 0.37, -0.07 + b2, 0.07);
-    }, HAIR, 0.05);
+    // 横の刈り上げ（ツーブロック）: 地肌が透ける薄い髪色。内側（頬側）はさらに薄くぼかす
+    ctx.beginPath(); buzzPath(ctx, 1, 0.12); buzzPath(ctx, -1, 0.12);
+    ctx.fillStyle = HAIR_BUZZ; ctx.globalAlpha = 0.5; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.beginPath(); buzzPath(ctx, 1, 0.08); buzzPath(ctx, -1, 0.08); ctx.fill();
+    // 刈り上げ部の輪郭（顔より少し外。もみあげの下で顔の輪郭へ段差でつながる）
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 0.045; ctx.beginPath();
+    ctx.arc(0, 0, 0.53, -0.6, 0.27); ctx.lineTo(0.475, 0.157);
+    ctx.moveTo(-0.475, 0.157); ctx.lineTo(-0.511, 0.141); ctx.arc(0, 0, 0.53, PI - 0.27, PI + 0.6);
+    ctx.stroke();
+    // 刈り上げの短い毛（細かい短いストローク）
+    ctx.strokeStyle = HAIR_D; ctx.lineWidth = 0.014; ctx.globalAlpha = 0.55; ctx.beginPath();
+    for (i = 0; i < 9; i++) {
+      var by = -0.14 + i * 0.03, bx = Math.sqrt(0.25 - by * by) - 0.02 - (i % 3) * 0.022;
+      ctx.moveTo(bx, by); ctx.lineTo(bx + 0.006, by + 0.022);
+      ctx.moveTo(-bx, by + 0.012); ctx.lineTo(-bx - 0.006, by + 0.034);
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+    // 上の髪: ふわっとしたセンターパート。根元が立ち上がり、分け目から左右へまっすぐ〜ゆるく流れる
+    // まず額・刈り上げに落ちる髪の影（段差が見えるように）
+    ctx.beginPath(); hairTopPath(ctx, tip, 0.04); ctx.fillStyle = 'rgba(110,55,25,0.22)'; ctx.fill();
+    inkUnion(ctx, function () { hairTopPath(ctx, tip, 0); }, HAIR, 0.05);
+    // 毛流れ（分け目から外へ流れる直線〜ゆるいカーブ）
+    ctx.strokeStyle = HAIR_D; ctx.lineWidth = 0.02; ctx.beginPath();
+    for (i = -1; i <= 1; i += 2) {
+      ctx.moveTo(i * 0.04, -0.6); ctx.quadraticCurveTo(i * 0.18, -0.66, i * 0.33 + tip(i + 50) * 0.5, -0.4);
+      ctx.moveTo(i * 0.06, -0.52); ctx.quadraticCurveTo(i * 0.2, -0.52, i * 0.27 + tip(i + 51) * 0.5, -0.3);
+      ctx.moveTo(i * 0.3, -0.62); ctx.quadraticCurveTo(i * 0.5, -0.52, i * 0.5 + tip(i + 52) * 0.5, -0.24);
+      // 毛先の切れ込みから上へのびる束の筋
+      ctx.moveTo(i * 0.455 + tip(i + 53) * 0.3, -0.13); ctx.quadraticCurveTo(i * 0.45, -0.2, i * 0.41, -0.27);
+      ctx.moveTo(i * 0.315 + tip(i + 54) * 0.3, -0.2); ctx.quadraticCurveTo(i * 0.3, -0.27, i * 0.25, -0.33);
+    }
+    ctx.stroke();
     // 分け目
-    ctx.strokeStyle = HAIR_D; ctx.lineWidth = 0.028;
-    ctx.beginPath(); ctx.moveTo(-0.03, -0.6); ctx.quadraticCurveTo(0.03, -0.48, 0.0, -0.37); ctx.stroke();
-    // 質感（渦とつや）
-    curlMarks(ctx, [[-0.34, -0.4, 0.05, 0.4], [0.32, -0.42, 0.05, 2.4], [-0.12, -0.52, 0.045, 0.2], [0.16, -0.53, 0.045, 2.8], [-0.47, 0.06, 0.035, 0.3], [0.48, 0.06, 0.035, 2.6], [-0.48, -0.2, 0.04, 1.2], [0.48, -0.2, 0.04, 1.6]], HAIR_D, 0.022);
-    ctx.strokeStyle = HAIR_HI; ctx.lineWidth = 0.03; ctx.globalAlpha = 0.9;
-    ctx.beginPath(); ctx.arc(-0.24, -0.44, 0.08, PI * 1.1, PI * 1.6); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0.2, -0.45, 0.08, PI * 1.4, PI * 1.9); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-0.42, -0.24, 0.06, PI * 1.1, PI * 1.5); ctx.stroke();
-    ctx.globalAlpha = 1;
-    // てっぺんのアホ毛（ばね）
-    var ah = Math.sin(t * 3.1) * 0.03 + sway * 0.04 + bnc * 0.05;
-    ctx.strokeStyle = SUMI; ctx.lineWidth = 0.05;
-    ctx.beginPath(); ctx.moveTo(0.04, -0.6); ctx.bezierCurveTo(0.0 + ah, -0.78, 0.2 + ah, -0.8, 0.14 + ah, -0.7); ctx.stroke();
-    ctx.strokeStyle = HAIR; ctx.lineWidth = 0.026; ctx.stroke();
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 0.022;
+    ctx.beginPath(); ctx.moveTo(-0.01, -0.665); ctx.quadraticCurveTo(0.01, -0.58, 0, -0.49); ctx.stroke();
+    // つや（流れに沿った短い帯）
+    ctx.strokeStyle = HAIR_HI; ctx.lineWidth = 0.03; ctx.globalAlpha = 0.9; ctx.beginPath();
+    for (i = -1; i <= 1; i += 2) {
+      ctx.moveTo(i * 0.1, -0.7); ctx.quadraticCurveTo(i * 0.2, -0.74, i * 0.3, -0.69);
+      ctx.moveTo(i * 0.4, -0.6); ctx.quadraticCurveTo(i * 0.47, -0.55, i * 0.5, -0.46);
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+    // アホ毛（直毛なので控えめに 1 本、左の根元から外へ小さく跳ねる）
+    var ah = Math.sin(t * 3.1) * 0.015 + sway * 0.025 + bnc * 0.03;
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 0.04;
+    ctx.beginPath(); ctx.moveTo(-0.17, -0.77); ctx.quadraticCurveTo(-0.2 + ah * 0.5, -0.86, -0.29 + ah, -0.86); ctx.stroke();
+    ctx.strokeStyle = HAIR; ctx.lineWidth = 0.018; ctx.stroke();
     // 柳の葉のヘアピン（右の前髪）
-    ctx.save(); ctx.translate(0.3, -0.2); ctx.rotate(-0.5);
+    ctx.save(); ctx.translate(0.31, -0.3); ctx.rotate(-0.6);
     ctx.strokeStyle = SUMI; ctx.lineWidth = 0.04; line(ctx, -0.1, 0, 0.1, 0);
     ctx.strokeStyle = '#d8b440'; ctx.lineWidth = 0.022; line(ctx, -0.1, 0, 0.1, 0);
     for (i = 0; i < 2; i++) {
@@ -2882,6 +2935,7 @@
     init: function () { if (typeof document === 'undefined') return; for (var i = 0; i <= 10; i++) { beanSprite(i / 10); } },
     stationGeometry: stationGeometry,
     drawBackground: drawBackground,
+    setBackgroundRate: setBackgroundRate,   // 背景を描き直す回数/秒（0 = 毎フレーム）。既定 30
     drawStation: drawStation,
     drawCustomer: typeof drawCustomer === 'function' ? drawCustomer : function () {},
     drawBean: drawBean, drawStone: drawStone, drawCup: drawCup, drawAroma: drawAroma, drawSparkle: drawSparkle,

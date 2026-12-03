@@ -78,6 +78,7 @@ API を足すのは自由。変える・消すときはこのファイルを更�
 - `CUSTOMER_KINDS`: `{ id, name, h (scale 1 での身長 px の目安), likes (好きな brew) }` × 12 種:
   salaryman 会社員 / student 学生 / granny おばあちゃん / teppei 哲平 / cat 猫 / kid 子ども / artist 画家 / chef 料理人 / detective 探偵 / tanuki たぬき / chochin 提灯おばけ / sumo お相撲さん。未知の kind は salaryman で描く。
 - `drawCustomer(ctx, t, c)` の任意追加: `c.dir` (1 右向き / -1 左向き。省略時は leave だけ左向き), `c.brew`（指定すると drink 中にそのカップを手に持つ。省略時は持たない＝テーブルのカップと二重にならない）, `c.pose: 'cheers'`（カップを掲げる）, `c.dark`（省略時は直前の drawBackground の dark）。scale 1 で身長およそ 215〜345px。
+- `MiruArt.setBackgroundRate(hz)`: 背景は画面解像度のキャッシュに描き、hz 回/秒だけ描き直す（既定 30、0 で毎フレーム）。時間帯・停電・日が大きく変わったときは即描き直す。game.js は画質設定に合わせて 30/20/15 を渡す。
 - そのほか: `MiruArt.version`, `MiruArt.FONT_BRUSH`, `MiruArt.FONT_SANS`（題字・UI 用のフォント指定文字列）。
 - `PALETTE` のキー: washi, sumi, shu, gold, yanagi, ai, skin, cream, paper, plaster, wood, woodDark, woodLight, counter, iron, ironLight, brass, brassDark, coffee, coffeeLight, crema, milk, bean, beanLight, beanDark, stone, lamp, night, amber, ink, red, green, shadow。
 - 確認用ギャラリー: `docs/art-preview.html?s=all|scene|crank|expr|station|bg|cust|items|title|ending|anim`（`&t=秒` で時刻固定）。
