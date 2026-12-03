@@ -2,6 +2,7 @@
 
 調整値は `js/game.js` 冒頭の `CFG` に集約。絵は `js/fx.js`、音は `js/audio.js`。
 確認用: ブラウザのコンソールで `IchiGame.debug.spawn('tate')` / `.setWave(8)` / `.setGauge(5)` / `.god(true)`、状態は `IchiGame.state()`。
+画質: 題字・一休みの左下の札 / Q キー / `IchiGame.debug.quality(0|1|2)`（高・中・低、localStorage に保存）。F キーまたは `IchiGame.debug.fps()` で fps と 1 フレームの処理時間を表示。
 
 ## 1. 実プレイで確認したいこと（未確認）
 自動操作で「動くこと」は確認済み。体感の良し悪しは人が遊んで決める。

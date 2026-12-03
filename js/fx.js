@@ -11,6 +11,9 @@
 
   var W = 0, H = 0, U = 1, DPR = 1, ready = false;
   var fontGen = 0;            // フォント読み込みで文字キャッシュを作り直すための世代
+  var quality = 0;            // 画質 0: 高 / 1: 中 / 2: 低（FX.setQuality）
+  var MIST_N = [3, 2, 1];     // 画質ごとの霞の枚数
+  var WILLOW_EVERY = [1, 2, 3]; // 画質ごとの柳の描き直し間隔（フレーム）。揺れはゆっくりなので間引いても目立たない
   var lastNow = 0, clock = 0;
 
   // ---------------------------------------------------------------- 小道具
@@ -133,6 +136,7 @@
   }
 
   var kanaCache = {}, kanaCount = 0, KANA_PX = 120;
+  function refreshText() { fontGen++; kanaCache = {}; kanaCount = 0; }
   function kanaSprite(ch, fill, stroke) {
     var key = ch + '|' + fill + '|' + stroke + '|' + fontGen, s = kanaCache[key];
     if (s) return s;
@@ -184,6 +188,9 @@
   var BGM = 32;               // 揺れで縁が見えないための余白
   var bg = null, bgDirty = true, bgScale = 1, horizon = 0;
   var mistCv = null, vigCache = {};
+  // 夕暮れ・フィーバーの色を背景と霞に焼き込んだもの（毎フレームの全画面塗りを省く）
+  var bgT = null, bgTKey = '', mistT = null, mistTKey = '';
+  var MIST_RGB = [247, 241, 228], FEVER_RGB = [214, 170, 40], FEVER_A = 0.10;
 
   function vignette(color) {
     var cv = vigCache[color]; if (cv) return cv;
@@ -306,13 +313,48 @@
     g.fillStyle = vg; g.fillRect(x0, y0, ww, hh);
     bgDirty = false;
 
-    if (!mistCv) {
-      mistCv = makeCanvas(256, 64);
-      var mg2 = mistCv.getContext('2d'); mg2.scale(4, 1);
-      var mr = mg2.createRadialGradient(32, 32, 2, 32, 32, 32);
-      mr.addColorStop(0, 'rgba(247,241,228,0.8)'); mr.addColorStop(1, 'rgba(247,241,228,0)');
-      mg2.fillStyle = mr; mg2.fillRect(0, 0, 64, 64);
-    }
+    bgTKey = '';
+    if (!mistCv) mistCv = buildMist(makeCanvas(256, 64), MIST_RGB);
+  }
+
+  function buildMist(cv, rgb) {
+    var mg2 = cv.getContext('2d'), col = rgb[0] + ',' + rgb[1] + ',' + rgb[2];
+    mg2.setTransform(4, 0, 0, 1, 0, 0); mg2.clearRect(0, 0, 64, 64);
+    var mr = mg2.createRadialGradient(32, 32, 2, 32, 32, 32);
+    mr.addColorStop(0, 'rgba(' + col + ',0.8)'); mr.addColorStop(1, 'rgba(' + col + ',0)');
+    mg2.fillStyle = mr; mg2.fillRect(0, 0, 64, 64);
+    return cv;
+  }
+
+  // 「全体を半透明色で塗る」を背景に先に掛けておく。霞はその上に乗るので、
+  // 霞の色にも同じ色を混ぜておけば、霞の後で塗るのと同じ見た目になる
+  function tintRgb(rgb, dusk, fever) {
+    var r = rgb[0], g = rgb[1], b = rgb[2], ai = toRgb(C.ai);
+    if (dusk > 0) { r += (ai[0] - r) * dusk; g += (ai[1] - g) * dusk; b += (ai[2] - b) * dusk; }
+    if (fever) { r += (FEVER_RGB[0] - r) * FEVER_A; g += (FEVER_RGB[1] - g) * FEVER_A; b += (FEVER_RGB[2] - b) * FEVER_A; }
+    return [Math.round(r), Math.round(g), Math.round(b)];
+  }
+  function tintedBackground(dusk, fever) {
+    if (!(dusk > 0) && !fever) return bg;
+    var key = dusk.toFixed(4) + (fever ? 'f' : '');
+    if (bgT && bgTKey === key) return bgT;
+    if (!bgT) bgT = makeCanvas(bg.width, bg.height);
+    else if (bgT.width !== bg.width || bgT.height !== bg.height) { bgT.width = bg.width; bgT.height = bg.height; }
+    var g = bgT.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.drawImage(bg, 0, 0);
+    if (dusk > 0) { g.fillStyle = rgba(C.ai, dusk); g.fillRect(0, 0, bgT.width, bgT.height); }
+    if (fever) { g.fillStyle = 'rgba(' + FEVER_RGB.join(',') + ',' + FEVER_A + ')'; g.fillRect(0, 0, bgT.width, bgT.height); }
+    bgTKey = key;
+    return bgT;
+  }
+  function tintedMist(dusk, fever) {
+    if (!(dusk > 0) && !fever) return mistCv;
+    var key = dusk.toFixed(4) + (fever ? 'f' : '');
+    if (mistT && mistTKey === key) return mistT;
+    mistT = buildMist(mistT || makeCanvas(256, 64), tintRgb(MIST_RGB, dusk, fever));
+    mistTKey = key;
+    return mistT;
   }
 
   // ---- 柳
@@ -458,12 +500,14 @@
     }
     ctx.strokeStyle = dark; ctx.lineWidth = Math.max(0.7, S * 0.0055); ctx.stroke();
     ctx.lineWidth = Math.max(1.2, S * 0.0125);
+    if (quality >= 2) ctx.lineCap = 'butt';   // 低画質: 葉の丸い端を省く
     ctx.beginPath();
     for (k = 0; k < na; k += 4) { ctx.moveTo(LA[k], LA[k + 1]); ctx.lineTo(LA[k + 2], LA[k + 3]); }
     ctx.strokeStyle = dark; ctx.stroke();
     ctx.beginPath();
     for (k = 0; k < nb; k += 4) { ctx.moveTo(LB[k], LB[k + 1]); ctx.lineTo(LB[k + 2], LB[k + 3]); }
     ctx.strokeStyle = light; ctx.stroke();
+    ctx.lineCap = 'round';
     if (fever) { // 金の瞬き
       ctx.fillStyle = '#fff3b0'; ctx.beginPath();
       for (k = 0; k < nb; k += 36) {
@@ -480,20 +524,19 @@
     if (!ready) { var cv = ctx.canvas; if (cv) FX.resize(cv.clientWidth || cv.width, cv.clientHeight || cv.height); if (!ready) return; }
     t = num(t, 0); state = state || {};
     if (bgDirty) buildBackground();
-    ctx.drawImage(bg, -BGM, -BGM, W + 2 * BGM, H + 2 * BGM);
+    var wave = num(state.wave, 1), dusk = clamp((wave - 1) * 0.012, 0, 0.11), fever = !!state.fever;
+    if (!(dusk > 0.01)) dusk = 0;
+    ctx.drawImage(tintedBackground(dusk, fever), -BGM, -BGM, W + 2 * BGM, H + 2 * BGM);
     // 流れる霞
-    var MU = U * (H > W ? 1.4 : 1), mw = Math.max(W * 0.75, MU * 70), mh = MU * 13, i;
-    for (i = 0; i < 3; i++) {
+    var MU = U * (H > W ? 1.4 : 1), mw = Math.max(W * 0.75, MU * 70), mh = MU * 13, i, mcv = tintedMist(dusk, fever);
+    for (i = 0; i < MIST_N[quality]; i++) {
       var sp = (8 + i * 5) * MU * 0.12, span = W + mw;
       var mx = ((t * sp + i * span * 0.37) % span) - mw;
       ctx.globalAlpha = 0.55 - i * 0.1;
-      ctx.drawImage(mistCv, mx, horizon + MU * (1 + i * 6.5) - mh / 2 + Math.sin(t * 0.2 + i) * MU, mw, mh);
+      ctx.drawImage(mcv, mx, horizon + MU * (1 + i * 6.5) - mh / 2 + Math.sin(t * 0.2 + i) * MU, mw, mh);
     }
     ctx.globalAlpha = 1;
-    var wave = num(state.wave, 1), dusk = clamp((wave - 1) * 0.012, 0, 0.11);
-    if (dusk > 0.01) { ctx.fillStyle = rgba(C.ai, dusk); ctx.fillRect(-BGM, -BGM, W + 2 * BGM, H + 2 * BGM); }
-    if (state.fever) {
-      ctx.fillStyle = 'rgba(214,170,40,0.10)'; ctx.fillRect(-BGM, -BGM, W + 2 * BGM, H + 2 * BGM);
+    if (fever) {
       ctx.fillStyle = 'rgba(201,162,39,0.75)'; ctx.beginPath();
       for (i = 0; i < 16; i++) { // 舞い上がる金粉
         var fx = ((i * 0.618 + 0.13) % 1) * W + Math.sin(t * 1.3 + i) * U * 3;
@@ -503,15 +546,38 @@
       ctx.fill();
     }
     lastDanger = clamp(num(state.danger, 0), 0, 1); lastT = t;
-    if (state.willow) drawWillow(ctx, t, state.willow, !!state.fever);
+    if (state.willow) {
+      if (WILLOW_EVERY[quality] > 1) drawWillowCached(ctx, t, state.willow, fever);
+      else drawWillow(ctx, t, state.willow, fever);
+    }
   };
+
+  // 中・低画質: 柳を別の画像に描いておき、数フレームに一度だけ描き直す
+  var wcache = { cv: null, key: '', n: 0 };
+  function drawWillowCached(ctx, t, wl, fever) {
+    var S = num(wl.size, 0); if (!(S > 0)) S = U * 34;
+    var x = num(wl.x, W / 2), y = num(wl.y, H * 0.6), half = S * 0.75, d = DPR > 0 ? DPR : 1;
+    var pw = Math.max(1, Math.ceil(half * 2 * d));
+    var key = pw + '|' + x.toFixed(1) + '|' + y.toFixed(1) + '|' + num(wl.life, 0) + '/' + num(wl.maxLife, 0) + '|' + (fever ? 1 : 0) + '|' + quality + '|' + DPR;
+    wcache.n++;
+    if (!wcache.cv || wcache.key !== key || wcache.n >= WILLOW_EVERY[quality] || num(wl.hurt, 0) > 0) {
+      if (!wcache.cv) wcache.cv = makeCanvas(pw, pw); else if (wcache.cv.width !== pw) { wcache.cv.width = pw; wcache.cv.height = pw; }
+      var g = wcache.cv.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, pw);
+      g.setTransform(d, 0, 0, d, (half - x) * d, (half - y) * d);
+      drawWillow(g, t, wl, fever);
+      wcache.key = key; wcache.n = 0;
+    }
+    ctx.drawImage(wcache.cv, x - half, y - half, pw / d, pw / d);
+  }
 
   // ---------------------------------------------------------------- パーティクル
   var MAX_DROPS = 420, drops = [], nDrops = 0;
   (function () { for (var i = 0; i < MAX_DROPS; i++) drops.push({ x: 0, y: 0, vx: 0, vy: 0, g: 0, drag: 0, size: 1, life: 0, max: 1, color: C.sumi, streak: false }); })();
   function addDrop(x, y, vx, vy, size, life, color, streak, g, drag) {
     var p;
-    if (nDrops < MAX_DROPS) p = drops[nDrops++]; else p = drops[(Math.random() * MAX_DROPS) | 0];
+    var cap = quality >= 2 ? MAX_DROPS >> 1 : MAX_DROPS;   // 低画質は飛沫を半分に
+    if (nDrops < cap) p = drops[nDrops++]; else p = drops[(Math.random() * nDrops) | 0];
     p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.size = size; p.life = 0; p.max = life; p.color = color; p.streak = !!streak;
     p.g = g; p.drag = drag;
   }
@@ -526,7 +592,8 @@
   var slashes = pool(16, function () { return { x1: 0, y1: 0, x2: 0, y2: 0, w: 1, color: C.sumi, life: 0, max: 1 }; });
   var kanas = pool(12, function () { return { x: 0, y: 0, ch: '', size: 1, fill: C.sumi, stroke: C.washi, rot: 0, step: 0, life: 0, max: 1 }; });
   var rings = pool(12, function () { return { x: 0, y: 0, r: 1, color: C.sumi, w: 1, seed: 0, life: 0, max: 1 }; });
-  var pops = pool(24, function () { return { x: 0, y: 0, text: '', size: 1, color: C.sumi, life: 0, max: 1 }; });
+  var pops = pool(24, function () { return { x: 0, y: 0, text: '', size: 1, color: C.sumi, life: 0, max: 1, cv: null, spr: null, key: '' }; });
+  var POP_PEAK = 1.25;        // 浮き文字の最大の拡大率（この大きさで画像にして縮めて描く）
   var leafs = pool(64, function () { return { x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, size: 1, ph: 0, light: false, life: 0, max: 1 }; });
   var bells = pool(3, function () { return { x: 0, y: 0, r: 1, seed: 0, life: 0, max: 0.6 }; });
   var SEAL_PTS = 48;
@@ -737,13 +804,22 @@
     mainBanner = null; minorBanner = null; queuedBanner = null; lastDanger = 0;
   };
 
-  FX.resize = function (w, h) {
+  // dpr: 描画の倍率（画質設定で下げたもの）。省略時は端末の値
+  FX.resize = function (w, h, dpr) {
     w = num(w, 0); h = num(h, 0);
     if (!(w > 0 && h > 0) || typeof document === 'undefined') return;
-    var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    dpr = num(dpr, 0);
+    if (!(dpr > 0)) dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     if (ready && w === W && h === H && dpr === DPR) return;
+    if (ready && dpr !== DPR) refreshText();   // 文字画像を新しい解像度で作り直す
     W = w; H = h; U = Math.min(W, H) / 100; DPR = dpr; ready = true;
     bgDirty = true; trunk.size = -1;
+  };
+
+  // 画質 0: 高 / 1: 中 / 2: 低
+  FX.setQuality = function (q) {
+    q = num(q, 0) | 0;
+    quality = q < 0 ? 0 : q > 2 ? 2 : q;
   };
 
   // dt: ゲーム内時間（スロー適用後）。題字・フラッシュ・揺れは実時間で進める（realDt を渡せばそれを使う）
@@ -970,10 +1046,16 @@
       q = p.life / p.max;
       var ps = p.size * (p.life < 0.08 ? lerp(0.5, 1.25, p.life / 0.08) : 1 + 0.25 * Math.exp(-(p.life - 0.08) * 16));
       ctx.globalAlpha = q < 0.6 ? 1 : 1 - (q - 0.6) / 0.4;
-      ctx.font = Math.max(4, ps).toFixed(1) + 'px ' + FONT_BOLD;
       var py = p.y - p.size * 1.6 * easeOut(q);
-      ctx.lineWidth = ps * 0.2; ctx.strokeStyle = '#fbf6e8'; ctx.strokeText(p.text, p.x, py);
-      ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, py);
+      // 縁取り文字を毎フレーム描くと重いので、最大の大きさで一度だけ画像にして縮めて描く
+      var pk = p.text + '|' + p.color + '|' + p.size.toFixed(1) + '|' + fontGen;
+      if (p.key !== pk) {
+        var ppx = Math.max(4, p.size * POP_PEAK);
+        p.spr = textSprite(p.cv || (p.cv = makeCanvas(2, 2)), p.text, { font: FONT_BOLD, px: ppx, fill: p.color, stroke: '#fbf6e8', sw: ppx * 0.2 });
+        p.key = pk;
+      }
+      var pf = Math.max(4, ps) / Math.max(4, p.size * POP_PEAK);
+      ctx.drawImage(p.spr.cv, p.x - p.spr.w * pf / 2, py - p.spr.h * pf / 2, p.spr.w * pf, p.spr.h * pf);
     }
     ctx.restore();
   };
@@ -1917,9 +1999,40 @@
     ctx.fillStyle = fill; ctx.fillText(b.sub, 0, y);
     ctx.globalAlpha = 1;
   }
+  // 危険度の朱の縁取りはプレイ中ほぼ常に出ているので、画面の大きさに引き伸ばした画像を持っておく
+  // （小さな画像を毎フレーム全画面へ拡大するのが重い。等倍で貼れば数分の一）
+  var veilBig = { cv: null, key: '' }, VEIL_BIG_MAX = 2560 * 1600;
+  // 縁取りの中央（グラデーションが完全に透明な楕円の内接長方形）は塗らずに済ませる。
+  // 境目は画素に合わせるので見た目は全面に描くのと同じ
+  var VEIL_IN = 33 / 128;
   function veil(ctx, color, a) {
     if (a <= 0.005) return;
-    ctx.globalAlpha = a; ctx.drawImage(vignette(color), 0, 0, W, H); ctx.globalAlpha = 1;
+    var cv = vignette(color), d = DPR > 0 ? DPR : 1;
+    var pw = Math.round(W * d), ph = Math.round(H * d);
+    if (color === C.shu && pw * ph <= VEIL_BIG_MAX && ctx.canvas && ctx.canvas.width === pw && ctx.canvas.height === ph) {
+      var key = pw + 'x' + ph;
+      if (veilBig.key !== key) {
+        if (!veilBig.cv) veilBig.cv = makeCanvas(pw, ph); else { veilBig.cv.width = pw; veilBig.cv.height = ph; }
+        veilBig.cv.getContext('2d').drawImage(cv, 0, 0, pw, ph);
+        veilBig.key = key;
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = a; ctx.drawImage(veilBig.cv, 0, 0);
+      ctx.restore();
+      return;
+    }
+    var x0 = Math.ceil(W * VEIL_IN * d) / d, x1 = Math.floor(W * (1 - VEIL_IN) * d) / d;
+    var y0 = Math.ceil(H * VEIL_IN * d) / d, y1 = Math.floor(H * (1 - VEIL_IN) * d) / d;
+    ctx.save();
+    if (x1 > x0 && y1 > y0) {
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.clip('evenodd');
+    }
+    ctx.globalAlpha = a; ctx.drawImage(cv, 0, 0, W, H);
+    ctx.restore();
   }
 
   // 「一柳！」— 墨の帯を払い、筆文字がドンと入り、朱の落款と金の粒
@@ -2180,7 +2293,7 @@
 
   // 筆文字フォントが後から読み込まれたら文字キャッシュを作り直す
   if (typeof document !== 'undefined' && document.fonts) {
-    var bump = function () { fontGen++; kanaCache = {}; kanaCount = 0; };
+    var bump = refreshText;
     try {
       if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', bump);
       if (document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(bump, function () { });

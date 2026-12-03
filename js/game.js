@@ -242,8 +242,16 @@
       [0, '柳の芽'], [7, '一柳見習い'], [20, '一柳剣士'], [40, '一柳師範'],
       [70, '一柳免許皆伝'], [110, '一柳の達人'], [160, '一柳大明神']
     ],
-    BEST_KEY: 'ichiyanagi_issen_best'
+    BEST_KEY: 'ichiyanagi_issen_best',
+    QUALITY_KEY: 'ichiyanagi_issen_quality'
   };
+
+  // 画質（題字・一休みの札、または Q キーで切り替え）。scale: 描画解像度の倍率
+  var QUALITY = [
+    { name: '高', scale: 1 },
+    { name: '中', scale: 0.75 },   // 霞 2 枚
+    { name: '低', scale: 0.5 }     // 霞 1 枚・柳の葉を簡略・飛沫半分
+  ];
 
   // ===================== FX / 音の薄い窓口 =====================
   var FXO = window.IchiFX || {};
@@ -297,7 +305,7 @@
   var modeT = 0;              // 現在の画面になってからの実時間
   var hitstop = 0, slowT = 0, slowDur = 1, slowScale = 1;
   var willow = { x: 0, y: 0, size: 0, cx: 0, cy: 0, cr: 0 };
-  var btn = { mute: { x: 0, y: 0, r: 0 }, pause: { x: 0, y: 0, r: 0 }, help: { x: 0, y: 0, r: 0 }, teppei: { x: 0, y: 0, r: 0 } };
+  var btn = { mute: { x: 0, y: 0, r: 0 }, pause: { x: 0, y: 0, r: 0 }, help: { x: 0, y: 0, r: 0 }, teppei: { x: 0, y: 0, r: 0 }, quality: { x: 0, y: 0, w: 0, h: 0 } };
   var finePointer = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
   var bladeLock = 0;          // 盾に弾かれて斬れない残り秒（実時間）
   var loopPts = [];           // 円封用: 現在の一筆の点列 {x,y,t}
@@ -313,6 +321,10 @@
   var lastPtr = { x: -1, y: -1 };   // 最後のポインタ位置（B キー用）
 
   try { best = parseInt(localStorage.getItem(CFG.BEST_KEY), 10) || 0; } catch (e) { best = 0; }
+  var quality = 0, qualityMsgT = 0;
+  try { quality = clamp(parseInt(localStorage.getItem(CFG.QUALITY_KEY), 10) || 0, 0, QUALITY.length - 1); } catch (e) { quality = 0; }
+  fx('setQuality', quality);
+  var fps = { on: false, frames: 0, acc: 0, work: 0, val: 0, ms: 0 };   // F キーで表示
 
   function newGame() {
     return {
@@ -362,19 +374,33 @@
     btn.teppei.x = W - safe.r - pad - btn.teppei.r;
     // キー案内の 1 行ぶんを下にあける
     btn.teppei.y = H - safe.b - pad - btn.teppei.r - (finePointer ? 3.6 * U : 0);
+    // 画質の札（題字・一休みの左下。「画面を押して再開」と同じ高さ）
+    btn.quality.w = 20 * U; btn.quality.h = 6.5 * U;
+    btn.quality.x = safe.l + pad;
+    btn.quality.y = H - safe.b - 4.5 * U - btn.quality.h / 2;
+  }
+
+  function setQuality(q) {
+    var n = QUALITY.length;
+    quality = ((q % n) + n) % n;
+    try { localStorage.setItem(CFG.QUALITY_KEY, String(quality)); } catch (e) { /* 保存できなくても続行 */ }
+    fx('setQuality', quality);
+    resize();
+    qualityMsgT = 1.6;
   }
 
   function resize() {
     var ow = W, oh = H;
     W = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
     H = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
-    DPR = Math.min(CFG.DPR_MAX, window.devicePixelRatio || 1);
+    DPR = Math.min(CFG.DPR_MAX, window.devicePixelRatio || 1) * QUALITY[quality].scale;
     U = Math.min(W, H) / 100;
-    canvas.width = Math.round(W * DPR);
-    canvas.height = Math.round(H * DPR);
+    canvas.width = Math.max(1, Math.round(W * DPR));
+    canvas.height = Math.max(1, Math.round(H * DPR));
+    clearTextCache();
     readSafe();
     layout();
-    fx('resize', W, H);
+    fx('resize', W, H, DPR);
     // 画面の変化に合わせて登場中のものを移す
     if (G && ow > 0 && oh > 0 && (ow !== W || oh !== H)) {
       var sx = W / ow, sy = H / oh, i, e;
@@ -1726,10 +1752,82 @@
   }
 
   // ===================== 描画: 部品 =====================
-  function text(str, x, y, size, font, color, align, base, outline) {
+  // ---- 文字の画像キャッシュ ----
+  // 縁取り付きの筆文字を毎フレーム描き直すのは重い（古い PC で特に）。同じ文字・大きさ・色は
+  // 一度だけ画像にして貼る。描画倍率と同じ解像度で作り、画素に合わせて貼るので見た目は変わらない
+  var tcache = {}, tcount = 0, fitCache = {}, fitCount = 0, helpMemo = {}, helpCount = 0;
+  var frameNo = 0, tframe = -1, tbuilt = 0;
+  var TCACHE_MAX = 400, TBUILD_PER_FRAME = 12;
+  function clearTextCache() {
+    tcache = {}; tcount = 0; fitCache = {}; fitCount = 0; helpMemo = {}; helpCount = 0;
+  }
+  if (document.fonts) {   // 筆文字フォントが後から読み込まれたら作り直す
+    try {
+      if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', clearTextCache);
+      if (document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(clearTextCache, function () { });
+    } catch (err) { /* 古い環境では何もしない */ }
+  }
+
+  function buildTextSprite(str, size, font, color, align, base, outline) {
+    if (!str) return null;
+    var f = Math.max(1, size).toFixed(1) + 'px ' + font;
+    ctx.font = f; ctx.textAlign = align; ctx.textBaseline = base;
+    var m = ctx.measureText(str);
+    var l = m.actualBoundingBoxLeft, r = m.actualBoundingBoxRight, a = m.actualBoundingBoxAscent, d = m.actualBoundingBoxDescent;
+    if (!(isFinite(l) && isFinite(r) && isFinite(a) && isFinite(d))) return null;
+    var lw = outline !== false ? Math.max(1.5, size * 0.16) : 0, pad = lw / 2 + 2, s = DPR;
+    var ox = Math.ceil((l + pad) * s), oy = Math.ceil((a + pad) * s);
+    var cw = ox + Math.ceil((r + pad) * s), ch = oy + Math.ceil((d + pad) * s);
+    if (cw < 1 || ch < 1 || cw > 4096 || ch > 4096) return null;
+    var cv = document.createElement('canvas');
+    cv.width = cw; cv.height = ch;
+    var g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, ox, oy);
+    g.font = f; g.textAlign = align; g.textBaseline = base;
+    if (lw) { g.lineJoin = 'round'; g.lineWidth = lw; g.strokeStyle = outline || COL.washi; g.strokeText(str, 0, 0); }
+    g.fillStyle = color;
+    g.fillText(str, 0, 0);
+    return { cv: cv, ox: ox, oy: oy, s: s };
+  }
+
+  function textSprite(str, size, font, color, align, base, outline) {
+    var key = str + '\u0001' + size.toFixed(2) + '\u0001' + font + '\u0001' + color + '\u0001' + align + '\u0001' + base + '\u0001' + outline;
+    var sp = tcache[key];
+    if (sp !== undefined) return sp;
+    if (tframe !== frameNo) { tframe = frameNo; tbuilt = 0; }
+    if (tbuilt >= TBUILD_PER_FRAME) return null;   // 1 フレームで作りすぎない（あふれた分は直接描く）
+    tbuilt++;
+    if (tcount >= TCACHE_MAX) { tcache = {}; tcount = 0; }
+    sp = buildTextSprite(str, size, font, color, align, base, outline);
+    tcache[key] = sp; tcount++;   // 作れなかったもの（null）も覚えて直接描く
+    return sp;
+  }
+
+  // scale: 字の大きさの一時的な拡大（脈打つ演出など）。基準の大きさで画像にして拡大して貼る
+  function text(str, x, y, size, font, color, align, base, outline, scale) {
+    align = align || 'left';
+    base = base || 'alphabetic';
+    scale = scale > 0 ? scale : 1;
+    var m = ctx.getTransform ? ctx.getTransform() : null;
+    if (m && m.b === 0 && m.c === 0 && m.a === m.d && (scale !== 1 || Math.abs(m.a - DPR) < 1e-6)) {
+      var sp = textSprite(str, size, font, color, align, base, outline);
+      if (sp) {
+        var dx = m.a * x + m.e, dy = m.d * y + m.f;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (scale === 1 && Math.abs(m.a - sp.s) < 1e-6) {
+          ctx.drawImage(sp.cv, Math.round(dx) - sp.ox, Math.round(dy) - sp.oy);
+        } else {
+          var k = m.a / sp.s * scale;
+          ctx.drawImage(sp.cv, dx - sp.ox * k, dy - sp.oy * k, sp.cv.width * k, sp.cv.height * k);
+        }
+        ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+        return;
+      }
+    }
+    size *= scale;
     ctx.font = Math.max(1, size).toFixed(1) + 'px ' + font;
-    ctx.textAlign = align || 'left';
-    ctx.textBaseline = base || 'alphabetic';
+    ctx.textAlign = align;
+    ctx.textBaseline = base;
     if (outline !== false) {
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(1.5, size * 0.16);
@@ -1740,13 +1838,18 @@
     ctx.fillText(str, x, y);
   }
 
-  // 幅に収まるよう字を縮めて描く
-  function fitText(str, x, y, size, maxW, font, color, align, base, outline) {
-    ctx.font = size.toFixed(1) + 'px ' + font;
-    var w = ctx.measureText(str).width;
-    if (w > maxW && w > 0) size *= maxW / w;
-    text(str, x, y, size, font, color, align, base, outline);
-    return size;
+  // 幅に収まるよう字を縮めて描く（縮めた大きさは覚えておく）
+  function fitText(str, x, y, size, maxW, font, color, align, base, outline, scale) {
+    var key = str + '\u0001' + size.toFixed(2) + '\u0001' + maxW.toFixed(1) + '\u0001' + font, fs = fitCache[key];
+    if (fs === undefined) {
+      ctx.font = size.toFixed(1) + 'px ' + font;
+      var w = ctx.measureText(str).width;
+      fs = (w > maxW && w > 0) ? size * maxW / w : size;
+      if (fitCount >= TCACHE_MAX) { fitCache = {}; fitCount = 0; }
+      fitCache[key] = fs; fitCount++;
+    }
+    text(str, x, y, fs, font, color, align, base, outline, scale);
+    return fs;
   }
 
   function leafIcon(x, y, s, on, col) {
@@ -1865,9 +1968,9 @@
     ctx.restore();
     text(full ? '道' : '哲', b.x, b.y + b.r * 0.05, b.r * 1.2, FONT_BRUSH, ready ? COL.washi : 'rgba(43,58,92,' + (0.35 + 0.65 * f) + ')', 'center', 'middle', false);
     if (full) {
-      fitText('道を描け！', W - safe.r - 1.5 * U, b.y - b.r * 1.45, 3.6 * U * (1 + 0.06 * pulse), W * 0.4, FONT_BRUSH, COL.shu, 'right', 'alphabetic');   // 右端で切れないよう右寄せ
+      fitText('道を描け！', W - safe.r - 1.5 * U, b.y - b.r * 1.45, 3.6 * U, W * 0.4, FONT_BRUSH, COL.shu, 'right', 'alphabetic', undefined, 1 + 0.06 * pulse);   // 右端で切れないよう右寄せ
     } else if (ready) {
-      text('助太刀！', b.x, b.y - b.r * 1.45, 3.6 * U * (1 + 0.06 * pulse), FONT_BRUSH, COL.shu, 'center', 'alphabetic');
+      text('助太刀！', b.x, b.y - b.r * 1.45, 3.6 * U, FONT_BRUSH, COL.shu, 'center', 'alphabetic', undefined, 1 + 0.06 * pulse);
     } else {
       text('てっぺい ' + G.gauge + '/' + CFG.TEPPEI_GAUGE_MAX, b.x, b.y - b.r * 1.35, 2.5 * U, FONT_BRUSH, COL.ai, 'center', 'alphabetic');
     }
@@ -2016,8 +2119,8 @@
     // コンボ
     if (G.combo >= 2) {
       var cy = y0 + 17 * U + warnShift, feverOn = G.fever > 0;
-      var cs = 4.2 * U * (1 + 0.25 * clamp(G.comboTimer / CFG.COMBO_TIME - 0.85, 0, 0.15) / 0.15);
-      text(G.combo + '連撃', x0, cy, cs, FONT_BOLD, feverOn ? COL.gold : COL.shu, 'left', 'top', feverOn ? COL.sumi : COL.washi);
+      var csk = 1 + 0.25 * clamp(G.comboTimer / CFG.COMBO_TIME - 0.85, 0, 0.15) / 0.15;
+      text(G.combo + '連撃', x0, cy, 4.2 * U, FONT_BOLD, feverOn ? COL.gold : COL.shu, 'left', 'top', feverOn ? COL.sumi : COL.washi, csk);
       ctx.fillStyle = 'rgba(26,22,18,0.2)';
       ctx.fillRect(x0, cy + 5.6 * U, 16 * U, 0.7 * U);
       ctx.fillStyle = feverOn ? COL.gold : COL.shu;
@@ -2073,13 +2176,13 @@
       ctx.fillRect(bx, by, bw * tf, 0.7 * U);
     }
     // 一柳の回数
-    var ny = sy + sr + 8.2 * U, ns = 7.5 * U * (1 + 0.5 * G.ichiPulse);
+    var ny = sy + sr + 8.2 * U, nsk = 1 + 0.5 * G.ichiPulse, ns0 = 7.5 * U;
     var numStr = String(G.ichi);
-    ctx.font = ns.toFixed(1) + 'px ' + FONT_BOLD;
-    var nw = ctx.measureText(numStr).width;
+    ctx.font = ns0.toFixed(1) + 'px ' + FONT_BOLD;
+    var nw = ctx.measureText(numStr).width * nsk;
     ctx.font = (5.6 * U).toFixed(1) + 'px ' + FONT_BRUSH;
     var lw = ctx.measureText('一柳').width, tw = nw + 1.2 * U + lw, tx = W / 2 - tw / 2;
-    text(numStr, tx, ny, ns, FONT_BOLD, G.ichi > 0 ? COL.shu : 'rgba(26,22,18,0.4)', 'left', 'alphabetic');
+    text(numStr, tx, ny, ns0, FONT_BOLD, G.ichi > 0 ? COL.shu : 'rgba(26,22,18,0.4)', 'left', 'alphabetic', undefined, nsk);
     text('一柳', tx + nw + 1.2 * U, ny, 5.6 * U, FONT_BRUSH, COL.sumi, 'left', 'alphabetic');
 
     // 波
@@ -2144,7 +2247,7 @@
   // ---- 操作説明の札（題字・一休みで共用） ----
   var HELP = {
     pc: ['マウスを動かす: 斬る（押さなくてよい） ／ 止めて溜めてから振る: 溜め斬り ／ ぐるりと囲む: 円封 ／ クリック: 鈴（妖を寄せて止める）',
-         'Space: 助太刀　R: 道を描く　B: 鈴　P・Esc: 一休み　M: 音　H: 操作説明　Enter: 開始'],
+         'Space: 助太刀　R: 道を描く　B: 鈴　P・Esc: 一休み　M: 音　Q: 画質　H: 操作説明　Enter: 開始'],
     touch: ['なぞる: 斬る ／ 押して溜めて振る: 溜め斬り ／ ぐるりと囲む: 円封 ／ タップ: 鈴（妖を寄せて止める）',
             '右下「哲」: 助太刀（満タンで道を描ける）　右上: 一休み・音'],
     tips: ['妖を倒すたび い・ち・や・な・ぎ — 五つで「一柳！」。斬り続けていれば文字は消えない',
@@ -2209,6 +2312,13 @@
 
   // 高さ maxH に収まる大きさを探す
   function fitHelp(w, maxH, size0, withTips) {
+    var key = w.toFixed(1) + '|' + maxH.toFixed(1) + '|' + size0.toFixed(2) + '|' + (withTips ? 1 : 0), memo = helpMemo[key];
+    if (memo) return memo;   // 折り返しの計算は重いので覚えておく（画面の大きさ・フォントが変われば作り直す）
+    if (helpCount > 40) { helpMemo = {}; helpCount = 0; }
+    memo = helpMemo[key] = fitHelpCalc(w, maxH, size0, withTips); helpCount++;
+    return memo;
+  }
+  function fitHelpCalc(w, maxH, size0, withTips) {
     var size = size0, minS = 1.7 * U, rows, lh, h, i;
     for (;;) {
       rows = helpRows(size, w - 7 * U, withTips);
@@ -2288,7 +2398,57 @@
     fitText(finePointer ? 'クリックで開始' : '画面を斬って開始', cx, by, 6.5 * U, maxW, FONT_BRUSH, COL.shu, 'center', 'middle');
     ctx.restore();
     if (best > 0) text('最高記録 ' + best, cx, by + 7.5 * U, 3.4 * U, FONT_BRUSH, COL.sumi, 'center', 'middle');
+    drawQualityButton();
     drawMuteButton();
+  }
+
+  // 画質の札（左下）。押すたびに 高→中→低
+  function drawQualityButton() {
+    var b = btn.quality, rr = b.h / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(b.x + rr, b.y);
+    ctx.arcTo(b.x + b.w, b.y, b.x + b.w, b.y + b.h, rr);
+    ctx.arcTo(b.x + b.w, b.y + b.h, b.x, b.y + b.h, rr);
+    ctx.arcTo(b.x, b.y + b.h, b.x, b.y, rr);
+    ctx.arcTo(b.x, b.y, b.x + b.w, b.y, rr);
+    ctx.closePath();
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = COL.washi;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = Math.max(1.5, 0.4 * U);
+    ctx.strokeStyle = COL.sumi;
+    ctx.stroke();
+    ctx.restore();
+    fitText('画質 ' + QUALITY[quality].name, b.x + b.w / 2, b.y + b.h / 2 + 0.2 * U, 3.4 * U, b.w - 3 * U, FONT_BRUSH, COL.sumi, 'center', 'middle', false);
+    if (finePointer) text('Q', b.x + b.w + 1.4 * U, b.y + b.h / 2 + 0.2 * U, 2.6 * U, FONT_BRUSH, COL.sumi, 'left', 'middle');
+  }
+  function inQualityBtn(p) {
+    var b = btn.quality, m = 1 * U;
+    return p.x >= b.x - m && p.x <= b.x + b.w + m && p.y >= b.y - m && p.y <= b.y + b.h + m;
+  }
+
+  // 画質を変えた直後の知らせ（札の無いプレイ中に Q を押したとき用）
+  function drawQualityMsg() {
+    var a = clamp(qualityMsgT / 0.3, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    text('画質 ' + QUALITY[quality].name + '（解像度 ' + Math.round(QUALITY[quality].scale * 100) + '%）', W / 2, hudKanaY() + 3.7 * U + 13 * U, 3.6 * U, FONT_BRUSH, COL.sumi, 'center', 'middle');
+    ctx.restore();
+  }
+
+  function drawFps() {
+    var s = Math.max(10, 2.2 * U);
+    ctx.save();
+    ctx.font = s.toFixed(1) + 'px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    var str = fps.val.toFixed(0) + ' fps  処理 ' + fps.ms.toFixed(1) + ' ms  ×' + DPR.toFixed(2);
+    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = COL.washi;
+    ctx.strokeText(str, W / 2, safe.t + 0.4 * U);
+    ctx.fillStyle = COL.sumi;
+    ctx.fillText(str, W / 2, safe.t + 0.4 * U);
+    ctx.restore();
   }
 
   function drawOver() {
@@ -2341,6 +2501,7 @@
     var top = ty + 6.5 * U, pw = Math.min(W - safe.l - safe.r - 6 * U, 124 * U);
     drawHelpPanel(W / 2 - pw / 2, top, pw, Math.max(20 * U, bottomY - 4 * U - top), 3.4 * U, '操作と心得', true);
     fitText('画面を押して再開', W / 2, bottomY, 4.4 * U, W * 0.9, FONT_BRUSH, COL.washi, 'center', 'middle', COL.sumi);
+    drawQualityButton();
     drawHelpButton();
     drawPauseButton();
     drawMuteButton();
@@ -2413,16 +2574,25 @@
     } else {
       drawOver();
     }
+    if (qualityMsgT > 0 && !(mode === 'title' || (mode === 'play' && paused))) drawQualityMsg();
+    if (fps.on) drawFps();
   }
 
   // ===================== 主ループ =====================
   var lastT = 0;
   function frame(ts) {
     requestAnimationFrame(frame);
+    var t0 = performance.now();
     var rdt = lastT ? (ts - lastT) / 1000 : 0;
+    if (fps.on && lastT) {   // 実際の間隔（上限で切る前）で数える
+      fps.frames++; fps.acc += (ts - lastT) / 1000;
+      if (fps.acc >= 0.5) { fps.val = fps.frames / fps.acc; fps.ms = fps.work / fps.frames; fps.frames = 0; fps.acc = 0; fps.work = 0; }
+    }
     lastT = ts;
     rdt = clamp(rdt, 0, CFG.DT_MAX);
     uiT += rdt;
+    frameNo++;
+    if (qualityMsgT > 0) qualityMsgT -= rdt;
     if (!paused) {
       modeT += rdt;
       if (bladeLock > 0) bladeLock = Math.max(0, bladeLock - rdt);
@@ -2449,6 +2619,7 @@
     while (cut < trail.length && now - trail[cut].t > CFG.TRAIL_LIFE) cut++;
     if (cut > 0) trail.splice(0, cut);
     render();
+    if (fps.on) fps.work += performance.now() - t0;
   }
 
   // ===================== 入力 =====================
@@ -2504,6 +2675,7 @@
     lastPtr.x = p.x; lastPtr.y = p.y;
     bellTap = null;
     if (inBtn(btn.mute, p)) { toggleMute(); return; }
+    if ((mode === 'title' || (mode === 'play' && paused)) && inQualityBtn(p)) { sfx('ui'); setQuality(quality + 1); return; }
     if (mode === 'play') {
       if (inBtn(btn.pause, p) || inBtn(btn.help, p)) { sfx('ui'); setPaused(!paused); return; }
       if (paused) { setPaused(false); return; }
@@ -2666,6 +2838,13 @@
     } else if (k === 'm' || k === 'M') {
       initAudio();
       toggleMute();
+    } else if (k === 'q' || k === 'Q') {
+      initAudio();
+      sfx('ui');
+      setQuality(quality + 1);
+    } else if (k === 'f' || k === 'F') {
+      fps.on = !fps.on;
+      fps.frames = 0; fps.acc = 0; fps.work = 0;
     } else if (k === 'Enter') {
       initAudio();
       if (mode === 'title' || (mode === 'over' && modeT > 1.2)) startGame();
@@ -2777,7 +2956,9 @@
       gameOver: function () {
         if (mode !== 'play' || !G) return;
         gameOver();
-      }
+      },
+      quality: function (q) { if (q !== undefined) setQuality(q); return QUALITY[quality].name; },
+      fps: function (on) { fps.on = on === undefined ? !fps.on : !!on; return fps.on; }
     }
   };
 
