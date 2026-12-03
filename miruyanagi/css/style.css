@@ -1,0 +1,7 @@
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1b110a; overscroll-behavior: none; }
+body { position: fixed; inset: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#game { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; cursor: default; }
+#game.grab { cursor: grab; }
+#game.grabbing { cursor: grabbing; }
+#game.pointer { cursor: pointer; }
+.noscript { position: absolute; top: 40%; width: 100%; text-align: center; color: #f6ecd6; font: 20px sans-serif; }

@@ -1,0 +1,150 @@
+// ミルやなぎ — 仮の絵（art.js が無いときだけ index.html が読む）。同じ API を図形で実装。
+(function (root) {
+  'use strict';
+  var TAU = Math.PI * 2;
+  var P = {
+    ink: '#3a2418', cream: '#f6ecd6', wood: '#8a5a38', woodDark: '#5a3a24', bean: '#4a2a18',
+    paper: '#fbf3df', red: '#c8452e', green: '#5c9a4a', gold: '#e8b341', wall: '#d9b98a',
+    shadow: 'rgba(30,15,5,0.35)', skin: '#f2cfa6', night: '#1a1422'
+  };
+
+  var KINDS = [
+    { id: 'salaryman', name: '会社員' }, { id: 'student', name: '学生' }, { id: 'granny', name: 'おばあちゃん' },
+    { id: 'teppei', name: '哲平' }, { id: 'cat', name: '猫' }, { id: 'kid', name: '子ども' },
+    { id: 'artist', name: '画家' }, { id: 'chef', name: '料理人' }
+  ];
+  var KCOL = { salaryman: '#5a6a8a', student: '#4a8a6a', granny: '#a86a9a', teppei: '#d28a3a', cat: '#c0a070', kid: '#e07a7a', artist: '#7a5aa0', chef: '#e8e8e8' };
+
+  function geom() {
+    return {
+      crankPivot: { x: 640, y: 215 }, crankRadius: 92, knobRadius: 20,
+      dial: { x: 640, y: 395, r: 36 },
+      hopper: { x: 580, y: 250, w: 120, h: 100 },
+      drawer: { x: 585, y: 440, w: 110, h: 80 },
+      beanBag: { x: 790, y: 380, w: 100, h: 140 },
+      scale: { x: 440, y: 520, w: 130, h: 90 }
+    };
+  }
+
+  function rr(ctx, x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  function drawBackground(ctx, t, o) {
+    o = o || {};
+    var ph = o.dayPhase || 0, dark = o.dark || 0;
+    ctx.save();
+    var g = ctx.createLinearGradient(0, 0, 0, 720);
+    var r = Math.round(240 - ph * 40), gg = Math.round(215 - ph * 70), b = Math.round(170 - ph * 70);
+    g.addColorStop(0, 'rgb(' + r + ',' + gg + ',' + b + ')'); g.addColorStop(1, '#a8764a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 1280, 720);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; rr(ctx, 90, 60, 160, 200, 6); ctx.fill();   // 窓
+    ctx.fillStyle = P.woodDark; ctx.fillRect(0, 610, 1280, 110);                           // カウンター
+    ctx.fillStyle = P.wood; ctx.fillRect(0, 600, 1280, 18);
+    ctx.fillStyle = P.shadow; ctx.fillRect(1000, 100, 220, 8);
+    for (var i = 0; i < 4; i++) { ctx.fillStyle = P.woodDark; ctx.fillRect(1000, 108 + i * 70, 220, 8); ctx.fillStyle = P.cream; ctx.fillRect(1020 + i * 30, 70 + i * 70, 24, 36); }
+    if (dark > 0) { ctx.fillStyle = 'rgba(8,6,20,' + (0.78 * dark) + ')'; ctx.fillRect(0, 0, 1280, 720); }
+    ctx.restore();
+  }
+
+  var FACE = { normal: '・ ・', focus: '- -', happy: '^ ^', sad: 'T T', surprised: 'o o', sweat: '> <', proud: '^ ^', sleepy: '- -' };
+
+  function drawStation(ctx, t, s) {
+    var G = geom(), cp = G.crankPivot, i;
+    ctx.save();
+    // 一柳（胴・頭）
+    ctx.fillStyle = '#365c8a'; rr(ctx, 520, 300, 190, 320, 30); ctx.fill();
+    ctx.fillStyle = P.skin; ctx.beginPath(); ctx.arc(500, 180, 48, 0, TAU); ctx.fill();
+    ctx.fillStyle = P.ink; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(FACE[s.expression] || FACE.normal, 500, 188);
+    ctx.fillStyle = P.ink; ctx.fillRect(458, 130, 84, 16);
+    // ミル本体
+    ctx.fillStyle = P.wood; rr(ctx, 560, 240, 160, 300, 14); ctx.fill();
+    ctx.fillStyle = P.woodDark; rr(ctx, G.drawer.x, G.drawer.y, G.drawer.w, G.drawer.h, 6); ctx.fill();
+    ctx.fillStyle = '#d6b88a'; var gh = G.drawer.h * 0.9 * s.groundsInDrawer; ctx.fillRect(G.drawer.x + 6, G.drawer.y + G.drawer.h - 6 - gh, G.drawer.w - 12, gh);
+    // ホッパー
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; rr(ctx, G.hopper.x, G.hopper.y, G.hopper.w, G.hopper.h, 8); ctx.fill();
+    ctx.fillStyle = P.bean; var bh = (G.hopper.h - 10) * s.beansInHopper; rr(ctx, G.hopper.x + 5, G.hopper.y + G.hopper.h - 5 - bh, G.hopper.w - 10, bh, 6); ctx.fill();
+    // ダイヤル
+    var d = G.dial; ctx.fillStyle = '#d8c8a8'; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, TAU); ctx.fill();
+    var da = (-225 + 270 * s.grindSetting) * Math.PI / 180;
+    ctx.strokeStyle = P.ink; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + Math.cos(da) * d.r * 0.85, d.y + Math.sin(da) * d.r * 0.85); ctx.stroke();
+    // ハンドル
+    var ka = s.crankAngle, kx = cp.x + Math.cos(ka) * G.crankRadius, ky = cp.y + Math.sin(ka) * G.crankRadius;
+    ctx.fillStyle = P.woodDark; ctx.beginPath(); ctx.arc(cp.x, cp.y, 14, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#b0b0b8'; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cp.x, cp.y); ctx.lineTo(kx, ky); ctx.stroke();
+    var glow = s.rhythm || 0;
+    ctx.fillStyle = s.heat > 0.7 ? P.red : (glow > 0.3 ? P.gold : P.woodDark); ctx.beginPath(); ctx.arc(kx, ky, G.knobRadius, 0, TAU); ctx.fill();
+    // 腕
+    ctx.strokeStyle = '#365c8a'; ctx.lineWidth = 22; ctx.beginPath(); ctx.moveTo(545, 330); ctx.quadraticCurveTo(kx - 60, ky + 80, kx, ky); ctx.stroke();
+    // 豆袋
+    var b = G.beanBag; ctx.fillStyle = '#b08850'; rr(ctx, b.x, b.y, b.w, b.h, 12); ctx.fill();
+    ctx.fillStyle = P.ink; ctx.font = 'bold 26px sans-serif'; ctx.fillText('豆', b.x + b.w / 2, b.y + b.h / 2 + 8);
+    if (s.pouring) { ctx.fillStyle = P.bean; for (i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(b.x - 6 - i * 14, b.y + 10 + i * 12 + Math.sin(t * 20 + i) * 3, 5, 0, TAU); ctx.fill(); } }
+    // はかり
+    var sc = G.scale; ctx.fillStyle = '#9a9aa4'; rr(ctx, sc.x, sc.y, sc.w, sc.h, 10); ctx.fill();
+    ctx.fillStyle = '#1a2a1a'; rr(ctx, sc.x + 12, sc.y + 14, sc.w - 24, 34, 4); ctx.fill();
+    ctx.fillStyle = '#7fe08a'; ctx.font = 'bold 22px monospace'; ctx.fillText(s.grams.toFixed(1) + 'g', sc.x + sc.w / 2, sc.y + 39);
+    ctx.restore();
+  }
+
+  function drawCustomer(ctx, t, c) {
+    var sc = c.scale || 1, bob = c.state === 'enter' || c.state === 'leave' ? Math.abs(Math.sin(t * 9)) * 6 : 0;
+    ctx.save(); ctx.translate(c.x, c.y - bob * sc); ctx.scale(sc, sc);
+    ctx.fillStyle = P.shadow; ctx.beginPath(); ctx.ellipse(0, 0, 60, 12, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = KCOL[c.kind] || '#888'; rr(ctx, -50, -230, 100, 230, 30); ctx.fill();
+    ctx.fillStyle = P.skin; ctx.beginPath(); ctx.arc(0, -270, 46, 0, TAU); ctx.fill();
+    var m = c.mood == null ? 0.5 : c.mood, face = m > 0.66 ? '^ ^' : m > 0.33 ? '・ ・' : '> <';
+    if (c.state === 'angry') face = '#> <'; if (c.state === 'happy') face = '^ ^';
+    ctx.fillStyle = P.ink; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(face, 0, -262);
+    ctx.font = '16px sans-serif'; ctx.fillText(c.kind, 0, -120);
+    ctx.restore();
+  }
+
+  function drawBean(ctx, x, y, size, rot, roast) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0);
+    var k = roast == null ? 0.6 : roast; ctx.fillStyle = 'rgb(' + Math.round(110 - 60 * k) + ',' + Math.round(70 - 40 * k) + ',' + Math.round(40 - 20 * k) + ')';
+    ctx.beginPath(); ctx.ellipse(0, 0, size, size * 0.65, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = Math.max(1, size * 0.15); ctx.beginPath(); ctx.moveTo(-size * 0.8, 0); ctx.quadraticCurveTo(0, size * 0.25, size * 0.8, 0); ctx.stroke();
+    ctx.restore();
+  }
+  function drawStone(ctx, x, y, size, rot) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0);
+    ctx.fillStyle = '#9a9a9a'; ctx.beginPath();
+    for (var i = 0; i < 6; i++) { var a = i / 6 * TAU, r = size * (i % 2 ? 0.8 : 1); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#555'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+  }
+  function drawCup(ctx, x, y, scale, brew, fill, t) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-34, -50); ctx.lineTo(34, -50); ctx.lineTo(24, 0); ctx.lineTo(-24, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = brew === 'latte' ? '#c8a078' : brew === 'cold' ? '#3a2a20' : '#4a2a18';
+    var f = fill == null ? 1 : fill; ctx.fillRect(-30 + 4 * (1 - f), -46 + 40 * (1 - f), 60 - 8 * (1 - f), 40 * f);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(38, -30, 12, -1.5, 1.5); ctx.stroke();
+    ctx.restore();
+    if (brew !== 'cold' && f > 0.5) drawAroma(ctx, x, y - 60 * scale, t, 0.6);
+  }
+  function drawAroma(ctx, x, y, t, k) {
+    ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 * Math.min(1, k)) + ')'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    for (var i = -1; i <= 1; i++) { ctx.beginPath(); for (var j = 0; j < 20; j++) { var yy = y - j * 3, xx = x + i * 14 + Math.sin(t * 3 + j * 0.4 + i) * 6; if (j) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy); } ctx.stroke(); }
+    ctx.restore();
+  }
+  function drawSparkle(ctx, x, y, t, size) {
+    var s = size * (0.7 + 0.3 * Math.sin(t * 12 + x)); ctx.save(); ctx.translate(x, y); ctx.rotate(t);
+    ctx.fillStyle = '#ffe9a0'; ctx.beginPath(); for (var i = 0; i < 8; i++) { var r = i % 2 ? s * 0.3 : s; ctx.lineTo(Math.cos(i * Math.PI / 4) * r, Math.sin(i * Math.PI / 4) * r); } ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  function drawTitle(ctx, t) {
+    drawBackground(ctx, t, { dayPhase: 0.1, day: 1, dark: 0 });
+    ctx.save(); ctx.textAlign = 'center'; ctx.fillStyle = P.ink; ctx.font = 'bold 120px sans-serif'; ctx.fillText('ミルやなぎ', 640, 300);
+    drawBean(ctx, 640, 420, 40, t, 0.6); ctx.restore();
+  }
+  function drawEnding(ctx, t) {
+    drawBackground(ctx, t, { dayPhase: 0.8, day: 7, dark: 0 });
+    drawSparkle(ctx, 640, 200, t, 50); drawCup(ctx, 640, 420, 2, 'drip', 1, t);
+  }
+
+  root.MiruArt = {
+    isStub: true, PALETTE: P, CUSTOMER_KINDS: KINDS, init: function () {}, stationGeometry: geom,
+    drawBackground: drawBackground, drawStation: drawStation, drawCustomer: drawCustomer, drawBean: drawBean,
+    drawStone: drawStone, drawCup: drawCup, drawAroma: drawAroma, drawSparkle: drawSparkle, drawTitle: drawTitle, drawEnding: drawEnding
+  };
+})(window);

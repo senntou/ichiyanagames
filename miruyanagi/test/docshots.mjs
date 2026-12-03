@@ -1,0 +1,46 @@
+// docs/shots/ に主要画面を保存。 node test/docshots.mjs  (本番 art.js)
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW || '/home/wkanegae/.npm/_npx/e41f203b7505f1fb/node_modules/playwright');
+import path from 'path';
+import { fileURLToPath } from 'url';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const url = 'file://' + path.resolve(here, '..', process.env.PAGE || 'index.html');
+const OUT = process.env.OUT || path.resolve(here, '..', 'docs', 'shots');
+const browser = await chromium.launch({ args: ['--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const errs = [];
+page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+await page.goto(url); await page.waitForTimeout(700);
+const ev = (f, a) => page.evaluate(f, a);
+const shot = async n => { await page.waitForTimeout(200); await page.screenshot({ path: path.join(OUT, n + '.png') }); };
+console.log('art version', await ev(() => MiruArt.version + ' stub=' + !!MiruArt.isStub));
+await ev(() => { MiruGame.debug.reset(); MiruGame.debug.money(4000); });
+await shot('01_title');
+await ev(() => MiruGame.debug.skipTo(1)); await page.waitForTimeout(700); await shot('02_day_intro');
+await ev(() => { const D = MiruGame.debug; D.start(1); D.sim(3); }); await shot('03_play_order_tutorial');
+const g = await ev(() => MiruArt.stationGeometry());
+const bag = g.beanBag;
+await page.mouse.move(bag.x + bag.w / 2, bag.y + bag.h / 2); await page.mouse.down(); await page.waitForTimeout(900); await shot('04_pouring_beans'); await page.mouse.up();
+await ev(() => { const D = MiruGame.debug; D.stone(); D.stone(); D.sim(0.5); }); await shot('05_stones_in_hopper');
+await ev(() => { const D = MiruGame.debug; let n = 0; while (MiruGame.state().work.stones && n++ < 5) { const st = MiruGame.state(); if (!st.work.stones) break; D.bot({}); D.sim(0.6); D.bot(false); } });
+await ev(() => { const D = MiruGame.debug; D.bot({ speed: 1.3 }); D.sim(3); });
+await shot('06_grinding_rhythm');
+await ev(() => { const D = MiruGame.debug; D.bot({ speed: 2.8 }); D.sim(2.5); });
+await shot('07_grinding_heat');
+await ev(() => { const D = MiruGame.debug; D.bot({ speed: 1.3 }); let g = 0; while (MiruGame.state().phase !== 'result' && g++ < 400) D.sim(0.25); D.sim(2); D.bot(false); });
+await shot('08_result_card');
+await ev(() => { const D = MiruGame.debug; D.start(6); D.bot({}); let g = 0; while (MiruGame.state().idx < 2 && g++ < 500) D.sim(0.5); D.sim(4); D.bot(false); });
+await shot('09_blackout_day6');
+await ev(() => { const D = MiruGame.debug; D.start(3); D.teppei(); D.sim(4); });
+await shot('10_teppei_order');
+for (const k of ['detective', 'tanuki', 'chochin', 'sumo']) {
+  await ev(k2 => { const D = MiruGame.debug; D.start(2); D.spawn(k2); D.sim(3); }, k); await shot('11_customer_' + k);
+}
+await ev(() => { const D = MiruGame.debug; D.start(4); D.bot({}); let g = 0; while (MiruGame.state().scene === 'play' && g++ < 200) D.sim(2); D.bot(false); });
+await page.waitForTimeout(700); await shot('12_day_result_shop');
+await ev(() => MiruGame.debug.go('ending')); await page.waitForTimeout(1000); await shot('13_ending');
+await ev(() => { const D = MiruGame.debug; D.start(1); D.sim(2); }); await page.keyboard.press('Escape'); await shot('14_pause');
+console.log('ERRORS', JSON.stringify(errs));
+await browser.close();

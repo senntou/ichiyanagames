@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#2b1a10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>ミルやなぎ</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f2ead8'/%3E%3Cellipse cx='32' cy='36' rx='16' ry='22' fill='%234a2a18' transform='rotate(25 32 36)'/%3E%3Cpath d='M22 54 Q34 36 42 16' stroke='%23f2ead8' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="ミルやなぎ"></canvas>
+<noscript><p class="noscript">「ミルやなぎ」を遊ぶには、ブラウザの設定でスクリプトを有効にしてください。</p></noscript>
+<!-- 読み込み順: art → audio → game。art.js が無い（または失敗した）ときだけ仮の絵 art.stub.js を読む。file:// でも動く -->
+<script src="js/art.js"></script>
+<script>if (!window.MiruArt) document.write('<script src="js/art.stub.js"><\/script>');</script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

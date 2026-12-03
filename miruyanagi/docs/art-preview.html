@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ミルやなぎ — 絵のギャラリー（art.js 確認用）</title>
+<style>
+  body { margin: 0; background: #2a2420; color: #f2ead8; font-family: sans-serif; }
+  h2 { margin: 18px 12px 6px; font-size: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px; }
+  figure { margin: 0; background: #3a322c; padding: 4px; }
+  figcaption { font-size: 12px; padding: 2px 4px; color: #e8d8b8; }
+  canvas { display: block; }
+  nav a { color: #ffd27a; margin-right: 10px; }
+  nav { padding: 8px 12px; }
+</style>
+</head>
+<body>
+<nav>
+  表示: <a href="?s=all">全部</a><a href="?s=scene">店内</a><a href="?s=crank">ハンドル 8 方向</a><a href="?s=expr">表情</a><a href="?s=station">作業台の状態</a>
+  <a href="?s=bg">時間帯・停電</a><a href="?s=cust">客</a><a href="?s=items">豆・石・カップ</a><a href="?s=title">タイトル</a><a href="?s=ending">エンディング</a><a href="?s=anim">動き（アニメ）</a>
+</nav>
+<div id="out"></div>
+<script src="../js/art.js"></script>
+<script>
+(function () {
+  'use strict';
+  var A = window.MiruArt, out = document.getElementById('out');
+  var q = {}; location.search.replace(/^\?/, '').split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) q[p[0]] = decodeURIComponent(p[1] || ''); });
+  var sec = q.s || 'all', T = q.t ? +q.t : 1.3;
+  if (!A) { out.textContent = 'MiruArt が読み込めていません'; return; }
+  A.init();
+  function section(title) { var h = document.createElement('h2'); h.textContent = title; out.appendChild(h); var r = document.createElement('div'); r.className = 'row'; out.appendChild(r); return r; }
+  function fig(row, w, h, cap, draw) {
+    var f = document.createElement('figure'), c = document.createElement('canvas');
+    var dpr = window.devicePixelRatio || 1;
+    c.width = w * dpr; c.height = h * dpr; c.style.width = w + 'px'; c.style.height = h + 'px';
+    var x = c.getContext('2d'); x.scale(dpr, dpr);
+    try { draw(x, w, h); } catch (e) { x.fillStyle = 'red'; x.fillText(String(e), 10, 20); console.error(e); }
+    f.appendChild(c); var fc = document.createElement('figcaption'); fc.textContent = cap; f.appendChild(fc); row.appendChild(f);
+    return x;
+  }
+  // 1280×720 の場面を描いて、(sx,sy,sw,sh) を切り出して縮小表示
+  var full = document.createElement('canvas'); full.width = 1280 * 2; full.height = 720 * 2;
+  var fx = full.getContext('2d');
+  function scene(fn) { fx.setTransform(2, 0, 0, 2, 0, 0); fx.clearRect(0, 0, 1280, 720); fn(fx); return full; }
+  function crop(row, cap, sx, sy, sw, sh, w, fn) {
+    var h = Math.round(w * sh / sw);
+    fig(row, w, h, cap, function (x) { var c = scene(fn); x.drawImage(c, sx * 2, sy * 2, sw * 2, sh * 2, 0, 0, w, h); });
+  }
+  function st(o) {
+    var s = { crankAngle: 0.6, crankSpeed: 0, beansInHopper: 0.7, groundsInDrawer: 0.3, grindSetting: 0.5, heat: 0, rhythm: 0, cranking: false, expression: 'normal', grams: 15.0, pouring: false };
+    for (var k in o) s[k] = o[k];
+    return s;
+  }
+  var BG = { dayPhase: 0.3, day: 3, dark: 0 };
+  function show(n) { return sec === 'all' || sec === n; }
+
+  if (show('scene')) {
+    var r = section('店内（全体） 1280×720');
+    fig(r, 1280, 720, '営業中（客・カップ・小石つき）', function (x) {
+      A.drawBackground(x, T, BG);
+      A.drawCustomer(x, T, { x: 190, y: 700, scale: 0.95, kind: 'salaryman', mood: 0.7, state: 'wait' });
+      A.drawStation(x, T, st({ cranking: true, crankSpeed: 1.3, crankAngle: T * 8, rhythm: 0.8, expression: 'normal', grams: 18.2 }));
+      A.drawCup(x, 345, 616, 1.35, 'drip', 1, T);
+      var g = A.stationGeometry(), h = g.hopper;
+      A.drawStone(x, h.x + h.w * 0.35, h.y + h.h * 0.5, 13, 1.2);
+      x.strokeStyle = 'rgba(255,0,0,0.0)';
+    });
+    fig(r, 1280, 720, '当たり判定（stationGeometry を赤で重ねる）', function (x) {
+      A.drawBackground(x, T, BG);
+      A.drawStation(x, T, st({ crankAngle: -0.8 }));
+      var g = A.stationGeometry(); x.strokeStyle = 'red'; x.lineWidth = 2;
+      x.beginPath(); x.arc(g.crankPivot.x, g.crankPivot.y, g.crankRadius, 0, Math.PI * 2); x.stroke();
+      x.beginPath(); x.arc(g.crankPivot.x + Math.cos(-0.8) * g.crankRadius, g.crankPivot.y + Math.sin(-0.8) * g.crankRadius, g.knobRadius, 0, Math.PI * 2); x.stroke();
+      x.beginPath(); x.arc(g.dial.x, g.dial.y, g.dial.r, 0, Math.PI * 2); x.stroke();
+      ['hopper', 'drawer', 'beanBag', 'scale', 'millBox'].forEach(function (k) { var b = g[k]; x.strokeRect(b.x, b.y, b.w, b.h); x.fillStyle = 'red'; x.font = '12px sans-serif'; x.fillText(k, b.x, b.y - 3); });
+      x.strokeStyle = 'cyan'; x.beginPath(); x.moveTo(400, 0); x.lineTo(400, 720); x.moveTo(890, 0); x.lineTo(890, 720); x.stroke();
+      x.beginPath(); x.ellipse(g.hopperSurface.x, g.hopperSurface.y, g.hopperSurface.rx, g.hopperSurface.ry, 0, 0, Math.PI * 2); x.stroke();
+    });
+  }
+  if (show('crank')) {
+    var r2 = section('ハンドル 8 方向（crankAngle = k·π/4、時計回りが正）— 腕の追従');
+    for (var k = 0; k < 8; k++) (function (k) {
+      crop(r2, 'crankAngle = ' + k + '·π/4', 380, 170, 520, 380, +(q.cw || 300), function (x) { A.drawBackground(x, T, BG); A.drawStation(x, T, st({ crankAngle: k * Math.PI / 4 + Math.PI * 6, cranking: true, crankSpeed: 1.2, expression: 'focus' })); });
+    })(k);
+  }
+  if (show('expr')) {
+    var r3 = section('表情（expression）');
+    ['normal', 'focus', 'happy', 'sad', 'surprised', 'sweat', 'proud', 'sleepy'].forEach(function (e) {
+      crop(r3, e, 380, 150, 330, 260, 300, function (x) { A.drawBackground(x, T, BG); A.drawStation(x, T, st({ expression: e })); });
+    });
+    crop(r3, 'normal + rhythm 1（ウインク・鼻歌）', 380, 120, 420, 330, 300, function (x) { A.drawBackground(x, T, BG); A.drawStation(x, 0.1, st({ expression: 'normal', rhythm: 1, cranking: true, crankSpeed: 1.3, crankAngle: 0.5 })); });
+    crop(r3, 'まばたき', 380, 150, 330, 260, 300, function (x) { A.drawBackground(x, 3.72, BG); A.drawStation(x, 3.72, st({ expression: 'normal' })); });
+  }
+  if (show('station')) {
+    var r4 = section('作業台の状態');
+    var cases = [
+      ['挽き目 0（極細）・粉 0.8', { grindSetting: 0, groundsInDrawer: 0.8 }],
+      ['挽き目 0.5・粉 0.5', { grindSetting: 0.5, groundsInDrawer: 0.5 }],
+      ['挽き目 1（粗）・粉 0.9', { grindSetting: 1, groundsInDrawer: 0.9 }],
+      ['豆 0 / 粉 0', { beansInHopper: 0, groundsInDrawer: 0, grams: 0 }],
+      ['豆 0.3', { beansInHopper: 0.3 }],
+      ['豆 1', { beansInHopper: 1, grams: 32.5 }],
+      ['注いでいる', { pouring: true, beansInHopper: 0.5, grams: 9.3 }],
+      ['熱 1（湯気・赤み）', { heat: 1, cranking: true, crankSpeed: 2.6, crankAngle: 2, expression: 'sweat' }],
+      ['リズム 1', { rhythm: 1, cranking: true, crankSpeed: 1.3, crankAngle: 4, expression: 'happy' }],
+      ['停電 dark 1', { dark: 1 }]
+    ];
+    cases.forEach(function (c) {
+      crop(r4, c[0], 380, 150, 520, 400, 380, function (x) { A.drawBackground(x, T, { dayPhase: 0.3, day: 3, dark: c[1].dark || 0 }); A.drawStation(x, T, st(c[1])); });
+    });
+  }
+  if (show('bg')) {
+    var r5 = section('時間帯（dayPhase）と停電（dark）');
+    [[0, 0], [0.5, 0], [0.8, 0], [1, 0], [1.25, 0], [0.4, 1], [0.9, 0.6]].forEach(function (p) {
+      fig(r5, 420, 236, 'dayPhase ' + p[0] + ' / dark ' + p[1], function (x) { x.scale(420 / 1280, 420 / 1280); A.drawBackground(x, T, { dayPhase: p[0], day: 5, dark: p[1] }); A.drawStation(x, T, st({})); A.drawCustomer(x, T, { x: 190, y: 700, scale: 0.95, kind: 'granny', mood: 0.8, state: 'wait' }); });
+    });
+  }
+  if (show('cust')) {
+    var kinds = A.CUSTOMER_KINDS || [];
+    var states = [['wait', 0.9], ['wait', 0.5], ['wait', 0.15], ['enter', 0.6], ['drink', 0.8], ['happy', 1], ['angry', 0], ['leave', 0.3]];
+    kinds.forEach(function (kd) {
+      var r6 = section('客: ' + kd.id + '（' + kd.name + '）');
+      states.forEach(function (sm) {
+        fig(r6, 150, 200, sm[0] + ' mood ' + sm[1], function (x) {
+          x.fillStyle = '#e9dcc0'; x.fillRect(0, 0, 150, 200); x.fillStyle = '#8a5c36'; x.fillRect(0, 175, 150, 25);
+          x.save(); x.translate(75, 188); x.scale(0.5, 0.5); A.drawCustomer(x, T, { x: 0, y: 0, scale: 1, kind: kd.id, mood: sm[1], state: sm[0], brew: 'latte' }); x.restore();
+        });
+      });
+    });
+  }
+  if (show('items')) {
+    var r7 = section('豆（roast 0→1）・小石');
+    fig(r7, 640, 120, '', function (x) {
+      x.fillStyle = '#e9dcc0'; x.fillRect(0, 0, 640, 120);
+      for (var i = 0; i <= 10; i++) A.drawBean(x, 30 + i * 40, 40, 26, 0.4, i / 10);
+      for (i = 0; i < 6; i++) A.drawBean(x, 30 + i * 30, 95, 10, i, 0.6);
+      for (i = 0; i < 5; i++) A.drawStone(x, 260 + i * 40, 92, 8 + i * 3, i * 1.3);
+      A.drawBean(x, 560, 75, 60, -0.3, 0.7);
+    });
+    var r8 = section('カップ（brew × fill）・香り・光');
+    ['espresso', 'drip', 'press', 'latte', 'turkish', 'cold'].forEach(function (b) {
+      fig(r8, 300, 180, b + '（fill 1 / 0.5 / 0）', function (x) {
+        x.fillStyle = '#e9dcc0'; x.fillRect(0, 0, 300, 180);
+        A.drawCup(x, 55, 160, 1, b, 1, T); A.drawCup(x, 150, 160, 1, b, 0.5, T); A.drawCup(x, 245, 160, 1, b, 0, T);
+      });
+    });
+    fig(r8, 300, 180, 'drawAroma 0.3 / 1', function (x) { x.fillStyle = '#6a4428'; x.fillRect(0, 0, 300, 180); A.drawAroma(x, 80, 170, T, 0.3); A.drawAroma(x, 210, 170, T, 1); });
+    fig(r8, 300, 180, 'drawSparkle', function (x) { x.fillStyle = '#3a2a1a'; x.fillRect(0, 0, 300, 180); for (var i = 0; i < 6; i++) A.drawSparkle(x, 30 + i * 48, 90, T + i * 0.3, 6 + i * 3); });
+  }
+  if (show('title')) { var r9 = section('タイトル'); fig(r9, 1280, 720, 'drawTitle', function (x) { A.drawTitle(x, T); }); }
+  if (show('ending')) { var r10 = section('エンディング'); fig(r10, 1280, 720, 'drawEnding', function (x) { A.drawEnding(x, T); }); }
+  if (show('anim')) {
+    var r11 = section('動き（実時間で回す。速さ 1.3 回転/秒）');
+    var c = document.createElement('canvas'); c.width = 1280; c.height = 720; c.style.width = '960px'; r11.appendChild(c);
+    var x = c.getContext('2d'), t0 = performance.now();
+    var exprs = ['normal', 'focus', 'happy', 'sad', 'surprised', 'sweat', 'proud', 'sleepy'];
+    (function loop() {
+      var t = (performance.now() - t0) / 1000, ph = (t * 0.03) % 1.0, rh = 0.5 + 0.5 * Math.sin(t * 0.4);
+      A.drawBackground(x, t, { dayPhase: ph, day: 2, dark: 0 });
+      A.drawCustomer(x, t, { x: 190, y: 700, scale: 0.95, kind: (A.CUSTOMER_KINDS[Math.floor(t / 4) % A.CUSTOMER_KINDS.length] || {}).id, mood: 0.5 + 0.5 * Math.sin(t), state: 'wait' });
+      A.drawStation(x, t, { crankAngle: t * 1.3 * Math.PI * 2, crankSpeed: 1.3, cranking: (t % 8) < 6, beansInHopper: 1 - (t % 8) / 8, groundsInDrawer: (t % 8) / 8, grindSetting: (Math.sin(t * 0.3) + 1) / 2, heat: Math.max(0, Math.sin(t * 0.2)), rhythm: rh, expression: exprs[Math.floor(t / 3) % 8], grams: (t * 3) % 40, pouring: (t % 8) > 6.5 });
+      A.drawCup(x, 345, 616, 1.35, 'latte', 1, t);
+      requestAnimationFrame(loop);
+    })();
+  }
+})();
+</script>
+</body>
+</html>

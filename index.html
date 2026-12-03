@@ -2,26 +2,209 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f2ead8">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<title>いちやなぎ一閃</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>いちやなゲームズ</title>
+<meta name="description" content="一柳（いちやなぎ）が主役の小さなブラウザゲーム集。">
+<link rel="icon" href="issen/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="issen/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Yuji+Boku&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<style>
+  :root {
+    --paper: #f2ead8;
+    --paper-2: #e9dfc8;
+    --ink: #1c1712;
+    --ink-soft: #5a4f43;
+    --shu: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse at 20% 0%, rgba(255,255,255,.55), transparent 60%),
+      radial-gradient(ellipse at 100% 100%, rgba(120,90,50,.10), transparent 55%),
+      var(--paper);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+    line-height: 1.7;
+    padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+             max(32px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+  main { max-width: 980px; margin: 0 auto; }
+
+  header { text-align: center; margin: 16px 0 36px; }
+  h1 {
+    font-family: "Yuji Boku", serif;
+    font-weight: 400;
+    font-size: clamp(40px, 9vw, 72px);
+    letter-spacing: .08em;
+    margin: 0;
+    line-height: 1.2;
+  }
+  h1 .hanko {
+    display: inline-block;
+    font-family: "Dela Gothic One", sans-serif;
+    font-size: .32em;
+    letter-spacing: 0;
+    color: var(--paper);
+    background: var(--shu);
+    border-radius: 6px;
+    padding: .2em .35em;
+    vertical-align: middle;
+    transform: rotate(-6deg) translateY(-.2em);
+    margin-left: .2em;
+  }
+  header p { margin: 10px 0 0; color: var(--ink-soft); font-size: 15px; }
+
+  .games {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 22px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    text-decoration: none;
+    color: inherit;
+    background: #fbf7ee;
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 5px 5px 0 var(--ink);
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .card:hover, .card:focus-visible {
+    transform: translate(-3px, -3px);
+    box-shadow: 8px 8px 0 var(--ink);
+    outline: none;
+  }
+  .card:active { transform: translate(2px, 2px); box-shadow: 3px 3px 0 var(--ink); }
+  .thumb {
+    aspect-ratio: 16 / 10;
+    border-bottom: 2px solid var(--ink);
+    display: block;
+  }
+  .thumb svg { display: block; width: 100%; height: 100%; }
+  .body { padding: 16px 18px 18px; display: flex; flex-direction: column; flex: 1; }
+  .card h2 {
+    font-family: "Dela Gothic One", sans-serif;
+    font-weight: 400;
+    font-size: 24px;
+    margin: 0 0 4px;
+    letter-spacing: .03em;
+  }
+  .tag { font-size: 12px; color: var(--ink-soft); margin: 0 0 8px; }
+  .desc { font-size: 14px; margin: 0 0 14px; flex: 1; }
+  .play {
+    align-self: flex-start;
+    font-family: "Dela Gothic One", sans-serif;
+    font-size: 15px;
+    padding: 6px 16px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .card.issen .play { background: var(--shu); }
+  .card.miru  .play { background: #4a2a18; }
+  .card.maker .play { background: #3b4bb8; }
+
+  footer { text-align: center; margin-top: 40px; font-size: 12px; color: var(--ink-soft); }
+</style>
 </head>
 <body>
-<canvas id="game" aria-label="いちやなぎ一閃"></canvas>
-<div id="safe" aria-hidden="true"></div>
-<!-- フォントを先読みさせるための不可視テキスト -->
-<div id="fontwarm" aria-hidden="true"><span class="fb">…→、。〇「」あいうえおかがきぎくぐけしじすずせそぞただちっつてでとなにのはばびぺぼまみむめやらりるれろわをんグゲコジタッドボラン・ー一七三上下九乱二五人休伝作使倍免入八六円再出刀分切前剣割助動十右号吹味呼咆哮哲四囲士夜大太妖始封師平度後得心戦手押持指挑振描撃操散斬新方明時最朱来柳横止正気決波満溜点煙率画発百皆目盾神称突第筆範線習舞芽行見記許説走身込迫連進道達録閃開間離静面音高鬼！（）／？×—さよウクスプマリ倒傷危周字寄尽打掃文残消深続網途鈴集守〜質中低解像Q%</span><span class="fd">0123456789一柳</span></div>
-<noscript><p class="noscript">「いちやなぎ一閃」を遊ぶには、ブラウザの設定でスクリプトを有効にしてください。</p></noscript>
-<script src="js/audio.js"></script>
-<script src="js/fx.js"></script>
-<script src="js/game.js"></script>
+<main>
+  <header>
+    <h1>いちやなゲームズ<span class="hanko">遊</span></h1>
+    <p>一柳（いちやなぎ）が主役の、ブラウザで遊べる小さなゲーム集。PC でもスマホでも。</p>
+  </header>
+
+  <section class="games" aria-label="ゲーム一覧">
+    <a class="card issen" href="issen/">
+      <span class="thumb" aria-hidden="true">
+        <svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+          <rect width="320" height="200" fill="#f2ead8"/>
+          <circle cx="250" cy="58" r="30" fill="#c0392b" opacity=".9"/>
+          <path d="M40 40 Q70 120 60 190" stroke="#1c1712" stroke-width="5" fill="none" stroke-linecap="round"/>
+          <g stroke="#2f4a2a" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".85">
+            <path d="M52 70 q10 30 4 60"/><path d="M60 60 q18 30 14 70"/><path d="M48 90 q-8 30 -4 60"/><path d="M66 95 q14 25 12 55"/>
+          </g>
+          <path d="M70 150 C150 135 210 95 300 40" stroke="#1c1712" stroke-width="10" fill="none" stroke-linecap="round"/>
+          <path d="M80 147 C160 130 215 92 296 44" stroke="#f2ead8" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/>
+          <g fill="#1c1712"><circle cx="150" cy="80" r="11"/><circle cx="215" cy="140" r="9"/><circle cx="270" cy="110" r="7"/></g>
+          <g fill="#f2ead8"><circle cx="146" cy="78" r="2.5"/><circle cx="154" cy="78" r="2.5"/></g>
+        </svg>
+      </span>
+      <span class="body">
+        <h2>いちやなぎ一閃</h2>
+        <p class="tag">筆で斬るアクション</p>
+        <p class="desc">柳に迫る妖を、筆でなぞって斬り払う。溜め斬り・円封・哲平の助太刀を使い分けて、押し寄せる波と大入道をしのげ。</p>
+        <span class="play">遊ぶ →</span>
+      </span>
+    </a>
+
+    <a class="card miru" href="miruyanagi/">
+      <span class="thumb" aria-hidden="true">
+        <svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+          <rect width="320" height="200" fill="#2b1a10"/>
+          <rect y="150" width="320" height="50" fill="#5b3a22"/>
+          <rect x="125" y="88" width="70" height="62" rx="6" fill="#8a5a34"/>
+          <rect x="132" y="70" width="56" height="22" rx="4" fill="#b88454"/>
+          <path d="M160 70 V48 H215" stroke="#d9c3a0" stroke-width="5" fill="none" stroke-linecap="round"/>
+          <circle cx="218" cy="48" r="8" fill="#d9c3a0"/>
+          <circle cx="160" cy="48" r="44" stroke="#f2ead8" stroke-width="2" stroke-dasharray="5 8" fill="none" opacity=".5"/>
+          <g fill="#4a2a18" stroke="#f2ead8" stroke-width="1.2" opacity=".95">
+            <ellipse cx="62" cy="120" rx="10" ry="14" transform="rotate(25 62 120)"/>
+            <ellipse cx="86" cy="140" rx="9" ry="12" transform="rotate(-20 86 140)"/>
+            <ellipse cx="258" cy="128" rx="10" ry="14" transform="rotate(40 258 128)"/>
+          </g>
+          <path d="M240 175 h40 v-18 h-40 z" fill="#f2ead8"/><path d="M280 162 q10 4 0 10" stroke="#f2ead8" stroke-width="3" fill="none"/>
+          <path d="M252 150 q4 -8 0 -14 M266 150 q4 -8 0 -14" stroke="#f2ead8" stroke-width="2" fill="none" opacity=".6"/>
+        </svg>
+      </span>
+      <span class="body">
+        <h2>ミルやなぎ</h2>
+        <p class="tag">コーヒーを挽く喫茶ゲーム</p>
+        <p class="desc">手挽きミルのハンドルを円を描いて回し、お客の注文どおりの一杯を。挽き目・豆の量・リズムを合わせて 7 日間の営業を乗り切ろう。</p>
+        <span class="play">遊ぶ →</span>
+      </span>
+    </a>
+
+    <a class="card maker" href="maker/">
+      <span class="thumb" aria-hidden="true">
+        <svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+          <rect width="320" height="200" fill="#14161f"/>
+          <g font-family="Hiragino Sans, Noto Sans JP, sans-serif" font-weight="700" font-size="26" text-anchor="middle">
+            <g transform="translate(70 30)">
+              <rect x="0"  y="0"  width="40" height="40" rx="8" fill="#ff6b6b"/><text x="20"  y="29" fill="#14161f">い</text>
+              <rect x="46" y="0"  width="40" height="40" rx="8" fill="#4ecdc4" opacity=".35"/><text x="66"  y="29" fill="#fff" opacity=".5">な</text>
+              <rect x="92" y="0"  width="40" height="40" rx="8" fill="#ffe066" opacity=".35"/><text x="112" y="29" fill="#fff" opacity=".5">や</text>
+              <rect x="138" y="0" width="40" height="40" rx="8" fill="#6c8cff" opacity=".35"/><text x="158" y="29" fill="#fff" opacity=".5">ぎ</text>
+              <rect x="0"  y="46" width="40" height="40" rx="8" fill="#6c8cff" opacity=".35"/><text x="20"  y="75" fill="#fff" opacity=".5">ぎ</text>
+              <rect x="46" y="46" width="40" height="40" rx="8" fill="#ffb347"/><text x="66"  y="75" fill="#14161f">ち</text>
+              <rect x="92" y="46" width="40" height="40" rx="8" fill="#ffe066"/><text x="112" y="75" fill="#14161f">や</text>
+              <rect x="138" y="46" width="40" height="40" rx="8" fill="#ff6b6b" opacity=".35"/><text x="158" y="75" fill="#fff" opacity=".5">い</text>
+              <rect x="0"  y="92" width="40" height="40" rx="8" fill="#ffb347" opacity=".35"/><text x="20"  y="121" fill="#fff" opacity=".5">ち</text>
+              <rect x="46" y="92" width="40" height="40" rx="8" fill="#ff6b6b" opacity=".35"/><text x="66"  y="121" fill="#fff" opacity=".5">い</text>
+              <rect x="92" y="92" width="40" height="40" rx="8" fill="#4ecdc4"/><text x="112" y="121" fill="#14161f">な</text>
+              <rect x="138" y="92" width="40" height="40" rx="8" fill="#6c8cff"/><text x="158" y="121" fill="#14161f">ぎ</text>
+              <path d="M20 20 L66 66 L112 66 L112 112 L158 112" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
+            </g>
+          </g>
+        </svg>
+      </span>
+      <span class="body">
+        <h2>いちやなぎメーカー</h2>
+        <p class="tag">文字つなぎパズル</p>
+        <p class="desc">盤面の文字を「い・ち・や・な・ぎ」の順になぞってつなげ、迫る壁や城門を打ち砕く。テンポよく作ってコンボとフィーバーを狙え。</p>
+        <span class="play">遊ぶ →</span>
+      </span>
+    </a>
+  </section>
+
+  <footer>いちやなゲームズ</footer>
+</main>
 </body>
 </html>
