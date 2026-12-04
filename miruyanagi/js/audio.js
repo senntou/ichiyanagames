@@ -9,10 +9,11 @@
   var rhythm = 0;
 
   // 連続音（毎フレーム game から値が来る）
-  var grindNode = null, pourNode = null, sizzleNode = null;
+  var grindNode = null, pourNode = null, sizzleNode = null, waterNode = null, steamNode = null, pushNode = null;
   var grindWant = { spd: 0, heat: 0, fine: 0.5, on: false };
   var pourWant = 0;
   var sizzleWant = false;
+  var brewWant = { pour: 0, bubble: 0, steam: 0, drip: 0, push: 0, foam: 0 };   // 淹れる工程の連続音（0..1）
 
   var errors = [];
   var TEMPO = 112, SPB = 60 / TEMPO, MUSIC_LEVEL = 0.34;
@@ -103,6 +104,23 @@
     sl.type = 'square'; sl.frequency.value = 23; slg.gain.value = 0.04; sl.connect(slg); slg.connect(sg.gain); sl.start();
     ss.connect(sf); sf.connect(sg); sg.connect(dry);
     sizzleNode = { g: sg };
+
+    // 淹れる: 湯を注ぐ（ざーっ + 低めのとくとく）。注ぐ・ショットの流れ
+    var ws = loopNoise(), wb = ctx.createBiquadFilter(), wb2 = ctx.createBiquadFilter(), wg = ctx.createGain();
+    wb.type = 'bandpass'; wb.frequency.value = 1500; wb.Q.value = 0.8;
+    wb2.type = 'lowpass'; wb2.frequency.value = 3800; wg.gain.value = 0;
+    ws.connect(wb); wb.connect(wb2); wb2.connect(wg); wg.connect(dry);
+    waterNode = { g: wg, f: wb };
+    // スチームのシュー（高域ノイズ）
+    var ts = loopNoise(), tf = ctx.createBiquadFilter(), tf2 = ctx.createBiquadFilter(), tg = ctx.createGain();
+    tf.type = 'highpass'; tf.frequency.value = 3200; tf2.type = 'bandpass'; tf2.frequency.value = 5200; tf2.Q.value = 0.5; tg.gain.value = 0;
+    ts.connect(tf); tf.connect(tf2); tf2.connect(tg); tg.connect(dry);
+    steamNode = { g: tg };
+    // プランジャーを押す・袋を引くゴーッという低い摩擦
+    var us = loopNoise(), uf = ctx.createBiquadFilter(), ug = ctx.createGain();
+    uf.type = 'lowpass'; uf.frequency.value = 380; ug.gain.value = 0;
+    us.connect(uf); uf.connect(ug); ug.connect(dry);
+    pushNode = { g: ug, f: uf };
   }
 
   function init() {
@@ -195,7 +213,10 @@
     overheat: function (t) { noise({ t: t, f: 6000, f2: 1500, g: 0.3, d: 0.6, q: 0.6, type: 'highpass' }); tone({ t: t, f: 400, f2: 120, g: 0.2, d: 0.4, type: 'sawtooth' }); },
     cool: function (t) { tone({ t: t, f: 700, f2: 1400, g: 0.08, d: 0.2 }); },
     star: function (t, i) { var f = mf(72 + [0, 2, 4, 7, 12][clamp(i || 0, 0, 4)]); tone({ t: t, f: f, g: 0.14, d: 0.4, type: 'triangle', dest: wet }); tone({ t: t, f: f * 2, g: 0.05, d: 0.3, dest: wet }); },
-    tick: function (t) { tone({ t: t, f: 1200, g: 0.05, d: 0.03, type: 'square' }); }
+    tick: function (t) { tone({ t: t, f: 1200, g: 0.05, d: 0.03, type: 'square' }); },
+    tamp: function (t) { tone({ t: t, f: 140, f2: 60, g: 0.35, d: 0.16, type: 'sine' }); noise({ t: t, f: 400, g: 0.2, d: 0.06, q: 1 }); },   // タンプのドスッ
+    splash: function (t) { noise({ t: t, f: 1800, f2: 700, g: 0.3, d: 0.3, q: 0.7 }); tone({ t: t, f: 300, f2: 120, g: 0.15, d: 0.2, type: 'triangle' }); },   // ブシャッ・あふれ
+    boil: function (t) { noise({ t: t, f: 900, f2: 3000, g: 0.28, d: 0.5, q: 0.6 }); for (var i = 0; i < 7; i++) tone({ t: t + i * 0.05, f: rnd(300, 600), f2: rnd(700, 1200), g: 0.08, d: 0.07 }); }   // 吹きこぼれ
   };
 
   function jingle(t, stars) {
@@ -249,8 +270,14 @@
     pourNode.g.gain.setTargetAtTime(pourWant > 0 && !paused ? clamp(0.04 + pourWant * 0.012, 0, 0.2) : 0, t, 0.04);
     pourNode.f.frequency.setTargetAtTime(2200 + pourWant * 90, t, 0.1);
     sizzleNode.g.gain.setTargetAtTime(sizzleWant && !paused ? 0.1 : 0, t, 0.08);
+    var bw = brewWant, wl = Math.max(bw.pour, bw.drip * 0.55);
+    waterNode.g.gain.setTargetAtTime(wl > 0 && !paused ? 0.045 + wl * 0.07 : 0, t, 0.05);
+    waterNode.f.frequency.setTargetAtTime(bw.drip > bw.pour ? 2400 : 1300, t, 0.1);
+    steamNode.g.gain.setTargetAtTime(bw.steam > 0 && !paused ? 0.075 : 0, t, 0.06);
+    pushNode.g.gain.setTargetAtTime(bw.push > 0 && !paused ? 0.05 + bw.push * 0.12 : 0, t, 0.05);
+    pushNode.f.frequency.setTargetAtTime(240 + bw.push * 260, t, 0.08);
   }
-  var patterAcc = 0, lastTick = 0;
+  var patterAcc = 0, lastTick = 0, bubAcc = 0, dripAcc = 0;
   function tick() {
     if (!ok || ctx.state !== 'running') return;
     var now = ctx.currentTime, dt = Math.min(0.1, now - lastTick); lastTick = now;
@@ -262,6 +289,18 @@
         patterAcc -= 1;
         tone({ t: now + rnd(0, 0.03), f: rnd(1800, 3400), f2: rnd(800, 1400), g: rnd(0.03, 0.07), d: 0.03, type: 'triangle' });
         if (Math.random() < 0.3) noise({ t: now + rnd(0, 0.03), f: rnd(2000, 4000), g: 0.05, d: 0.02, q: 2 });
+      }
+    }
+    // 淹れる: 蒸らしの泡・ターキッシュの泡のぷくぷく、エスプレッソのしたたり
+    if (!paused) {
+      var bw = brewWant;
+      if (bw.bubble > 0) {
+        bubAcc += dt * (5 + bw.bubble * 9 + bw.foam * 8);
+        while (bubAcc > 1) { bubAcc -= 1; var bf = rnd(260, 520) * (1 + bw.foam * 0.6); tone({ t: now + rnd(0, 0.03), f: bf, f2: bf * rnd(1.6, 2.4), g: 0.045 + bw.bubble * 0.03, d: 0.06, type: 'sine' }); }
+      }
+      if (bw.drip > 0) {
+        dripAcc += dt * 7;
+        while (dripAcc > 1) { dripAcc -= 1; tone({ t: now + rnd(0, 0.04), f: rnd(1100, 1600), f2: rnd(500, 700), g: 0.05, d: 0.05, type: 'sine', dest: wet }); }
       }
     }
     try { if (musicOn && !paused) scheduleMusic(); } catch (e) { errors.push('music: ' + e.message); }
@@ -343,6 +382,8 @@
     grind: function (spd, heat, fine, on) { grindWant.spd = spd; grindWant.heat = heat; grindWant.fine = fine; grindWant.on = !!on; },
     pour: function (rate) { pourWant = rate > 0 ? rate : 0; },
     sizzle: function (on) { sizzleWant = !!on; },
+    // 淹れる工程の連続音。毎フレーム呼ぶ。o = { pour, bubble, steam, drip, push, foam }（0..1）。null で全部止まる
+    brewLoop: function (o) { var k; for (k in brewWant) brewWant[k] = o && o[k] > 0 ? o[k] : 0; },
     jingle: function (stars) { if (ready()) { try { jingle(ctx.currentTime + 0.02, stars); } catch (e) { errors.push('jingle: ' + e.message); } } },
     fanfare: function () { if (ready()) { try { fanfare(ctx.currentTime + 0.02); } catch (e) { errors.push('fanfare: ' + e.message); } } },
     // 一時停止・タブ非表示（文脈ごと止める）

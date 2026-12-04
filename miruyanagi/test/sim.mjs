@@ -13,23 +13,23 @@ page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
 page.on('pageerror', e => errs.push('pageerror: ' + e.message));
 await page.goto(url);
 await page.waitForTimeout(500);
-const skill = +(process.env.SKILL ?? 1);
-const res = await page.evaluate((skill) => {
+const skill = +(process.env.SKILL ?? 1), react = +(process.env.REACT ?? 0);
+const res = await page.evaluate(({ skill, react }) => {
   const D = MiruGame.debug, out = [];
   D.reset(); D.money(0);
   for (let day = 1; day <= 8; day++) {
     D.start(day);
-    D.bot({ skill, speed: 1.3 });
+    D.bot({ skill, speed: 1.3, react });
     let guard = 0;
     while (MiruGame.state().scene === 'play' && guard++ < 200) D.sim(2);
     const r = D.dayRes();
     out.push({ day, scene: MiruGame.state().scene, rank: r && r.rank, avg: r && +r.avg.toFixed(2), sales: r && r.sales, tips: r && r.tips, n: r && r.served.length,
-      stars: r && r.served.map(s => s.stars).join(''), t: guard * 2 });
+      stars: r && r.served.map(s => s.stars).join(''), used: r && +(r.served.reduce((a, s) => a + (s.used || 0), 0) / r.served.length).toFixed(2), t: guard * 2 });
     D.bot(false);
     D.go('dayintro');
   }
   return { out, save: MiruGame.state().save };
-}, skill);
+}, { skill, react });
 console.log(res.out.map(o => JSON.stringify(o)).join('\n'));
 console.log('money', res.save.money, 'day', res.save.day, 'cleared', res.save.cleared, 'best', JSON.stringify(res.save.best));
 console.log('ERRORS', JSON.stringify(errs));

@@ -1998,8 +1998,13 @@
       }
       ctx.globalAlpha = 1;
     }
-    // 表情の記号
-    var hx = p.head.x, hy = p.head.y;
+    ichiMarks(ctx, p, ex, t);
+    ctx.restore();
+    return p;
+  }
+  // 表情の記号（びっくり・Zzz・きらきら・ハート・もや）。drawStation と drawBrew で共有
+  function ichiMarks(ctx, p, ex, t) {
+    var hx = p.head.x, hy = p.head.y, i;
     if (ex === 'surprised') {
       ctx.save(); ctx.translate(hx - 76, hy - 66); ctx.rotate(-0.2);
       ctx.beginPath(); ctx.moveTo(-5, -26); ctx.lineTo(5, -26); ctx.lineTo(2.5, 4); ctx.lineTo(-2.5, 4); ctx.closePath(); inkFill(ctx, P.shu, 2.5);
@@ -2009,8 +2014,6 @@
     else if (ex === 'proud') { for (i = 0; i < 3; i++) drawSparkle(ctx, hx - 74 + i * 74, hy - 86 + (i % 2) * 18, t + i, 9); }
     else if (ex === 'happy') { for (i = 0; i < 2; i++) { var q4 = (t * 0.6 + i * 0.5) % 1; ctx.globalAlpha = Math.sin(q4 * PI); heartShape(ctx, hx - 84 - i * 16, hy - 40 - q4 * 50, 12, '#e8584a'); } ctx.globalAlpha = 1; }
     else if (ex === 'sad') { puff(ctx, hx - 74, hy - 70, 10, 0.45, '#8090b0'); }
-    ctx.restore();
-    return p;
   }
 
   function drawStation(ctx, t, s) {
@@ -2020,6 +2023,963 @@
     stepAnim(SA, t, s);
     ctx.save();
     withDark(ctx, t, dark, 360, 40, 540, 520, function (c) { drawStationScene(c, t, s, SA); });
+    ctx.restore();
+  }
+
+  // ================================================================ 淹れる（v2: drawBrew / brewGeometry）
+  // 作業台と同じ範囲（x 400〜890）に、淹れ方ごとの道具を置き、一柳が手で操作する。
+  // 一柳の体・頭の位置は drawStation と同じ（ichiPose を crankK 0 で使う）ので、場面を切り替えても頭が跳ばない。
+  var BW = {
+    base: 538,                                                  // 道具を置く面（カウンター天板）
+    out: { x: 846, y: 538 },                                    // できた一杯（drip / press / cold / turkish）
+    outE: { x: 648, y: 538 },                                   // できた一杯（espresso / latte: タンプ台の上）
+    drip: { cx: 762, rimY: 374, tipY: 436, rimW: 54, srvTop: 446, lv0: 534, lv1: 476 },
+    press: { cx: 722, top: 414, bot: 530, hw: 36, lv0: 528, lv1: 444, mesh0: 420, mesh1: 522, rod: 126, lid: 408 },
+    cold: { cx: 715, mouth: 398, hw: 50, lv0: 532, lv1: 436, bag0: 488, bag1: 350 },
+    esp: { gx: 800, gy: 448, glTop: 482, glBot: 526, lv0: 520, lvH: 25.2, tampX: 650, tampRim: 506, pivot: { x: 750, y: 382 }, wandTip: { x: 718, y: 494 }, pitX: 706 },
+    turk: { cx: 752, potY: 468, liftY: 424 }
+  };
+  var BREWS = { drip: 1, press: 1, cold: 1, espresso: 1, latte: 1, turkish: 1 };
+  function brewKind(b) { return BREWS[b] ? b : 'drip'; }
+  function rotP(x, y, a) { var c = Math.cos(a), s = Math.sin(a); return { x: x * c - y * s, y: x * s + y * c }; }
+
+  // 目標の目盛り（どこを 1 として描いているか）。y0 = 量 0 の高さ、y1 = 量 1（目標）の高さ
+  function brewGeometry(brew, step) {
+    var b = brewKind(brew), g;
+    if (b === 'press') {
+      var pr = BW.press;
+      g = { focus: { x: pr.cx, y: 456, r: 84 }, out: { x: BW.out.x, y: BW.out.y }, levels: { target: { x: pr.cx + pr.hw + 2, y0: pr.lv0, y1: pr.lv1 } },
+        plunger: { x: pr.cx, y0: pr.mesh0 - pr.rod, y1: pr.mesh1 - pr.rod } };
+    } else if (b === 'cold') {
+      var cd = BW.cold;
+      g = { focus: { x: cd.cx, y: 456, r: 88 }, out: { x: BW.out.x, y: BW.out.y }, levels: { target: { x: cd.cx + cd.hw + 2, y0: cd.lv0, y1: cd.lv1 } },
+        bag: { x: cd.cx, y0: cd.bag0, y1: cd.bag1 } };
+    } else if (b === 'espresso' || b === 'latte') {
+      var e = BW.esp;
+      g = { focus: { x: e.gx, y: 486, r: 60 }, out: { x: BW.outE.x, y: BW.outE.y }, levels: { target: { x: e.gx + 20, y0: e.lv0, y1: e.lv0 - e.lvH } },
+        tamp: { x: e.tampX, y: 492, r: 54 }, milk: { x: e.pitX, y: 486, r: 58 } };
+      if (step === 'tamp') g.focus = { x: g.tamp.x, y: g.tamp.y, r: g.tamp.r };
+      else if (step === 'milk') g.focus = { x: g.milk.x, y: g.milk.y, r: g.milk.r };
+    } else if (b === 'turkish') {
+      var tk = BW.turk;
+      g = { focus: { x: tk.cx - 10, y: 450, r: 80 }, out: { x: BW.out.x, y: BW.out.y }, levels: { target: { x: tk.cx + 30, y0: tk.potY - 30, y1: tk.potY - 58 } } };
+    } else {
+      var d = BW.drip;
+      g = { focus: { x: d.cx, y: 420, r: 86 }, out: { x: BW.out.x, y: BW.out.y }, levels: { target: { x: d.cx + 47, y0: d.lv0, y1: d.lv1 } },
+        dripper: { x: d.cx, y: (d.rimY + d.tipY) / 2, r: 60 }, server: { x: d.cx, y: 494, r: 50 } };
+    }
+    g.brew = b; g.counterY = BW.base;
+    g.head = { x: ST.ichi.x + BODY.head.x, y: ST.ichi.y + BODY.head.y, r: BODY.head.r };
+    return g;
+  }
+
+  // なめらかに追う値（押した/離したで道具がパッと跳ばないように）
+  var BA = { last: -1, brew: '', pour: 0, heat: 0, lever: 0, steam: 0, push: 0 };
+  function stepBrewAnim(t, s, b) {
+    var dt = BA.last < 0 || t < BA.last || BA.brew !== b ? 0 : Math.min(0.1, t - BA.last);
+    BA.last = t; BA.brew = b;
+    var f = function (cur, tar, rate) { return dt <= 0 ? tar : cur + (tar - cur) * Math.min(1, dt * rate); };
+    var pourT = s.kettleTilt != null && isFinite(+s.kettleTilt) ? clamp(+s.kettleTilt, 0, 1) : (s.active ? 1 : 0);
+    if (s.step === 'done' || ((b === 'press' || b === 'cold') && s.step && s.step !== 'fill')) pourT = 0;
+    BA.pour = f(BA.pour, pourT, 9);
+    BA.heat = f(BA.heat, s.heating || (s.heating == null && s.active) ? 1 : 0, 6);
+    BA.lever = f(BA.lever, s.flowing ? 1 : 0, 10);
+    BA.steam = f(BA.steam, s.steaming ? 1 : 0, 8);
+    BA.push = f(BA.push, s.active ? 1 : 0, 12);
+  }
+
+  // ---- 共通の小道具
+  // 透明なガラスの塗りと輪郭（path は呼ぶ前に作っておく）
+  var GLASS_TINT = 'rgba(240,248,252,0.42)';
+  function glassInk(ctx, lw, tint) {
+    ctx.fillStyle = tint || 'rgba(225,240,248,0.2)'; ctx.fill();
+    ctx.strokeStyle = SUMI; ctx.lineWidth = lw || 3; ctx.stroke();
+  }
+  function glassShine(ctx, x1, y1, x2, y2, w) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = w || 3; line(ctx, x1, y1, x2, y2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = (w || 3) * 0.5; line(ctx, x1 + 6, y1 + 4, x2 + 5, y2 - 6);
+  }
+  // 目標の目盛り（ガラスの左右の縁に小さな刻み＋目標だけ金の線）
+  function targetMarks(ctx, xl, xr, y, k) {
+    ctx.save();
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = rgba('#fff4d0', 0.55 * k); ctx.lineWidth = 1.4; line(ctx, xl + 4, y, xr - 4, y);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 4; line(ctx, xr - 10, y, xr + 1, y);
+    ctx.strokeStyle = P.gold; ctx.lineWidth = 2.2; line(ctx, xr - 10, y, xr + 1, y);
+    ctx.fillStyle = P.gold; ctx.beginPath(); ctx.moveTo(xr + 3, y); ctx.lineTo(xr + 9, y - 4); ctx.lineTo(xr + 9, y + 4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.restore();
+  }
+  // 飛び散るしぶき
+  function splashDrops(ctx, t, x, y, w, col, n, k) {
+    if (k <= 0.01) return;
+    for (var i = 0; i < n; i++) {
+      var q = (t * 1.6 + hash(i * 3.7)) % 1, dir = i % 2 ? 1 : -1;
+      var vx = dir * (40 + hash(i) * 70), vy = -(70 + hash(i + 9) * 90);
+      var px = x + dir * w * (0.3 + hash(i + 2) * 0.7) + vx * q, py = y + vy * q + 260 * q * q;
+      ctx.fillStyle = rgba(col, k * (1 - q));
+      circle(ctx, px, py, (2.2 + hash(i + 5) * 2.6) * (1 - q * 0.4)); ctx.fill();
+    }
+  }
+  // 水の流れ（注ぎ口 → 水面）。少し弧を描く
+  function waterStream(ctx, t, x0, y0, x1, y1, w, col) {
+    if (y1 <= y0 + 2 || w <= 0.2) return;
+    ctx.save(); ctx.lineCap = 'round';
+    var mx = lerp(x0, x1, 0.25) + (x1 - x0) * 0.35, my = lerp(y0, y1, 0.25);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(mx, my, x1 + Math.sin(t * 23) * 0.6, y1);
+    ctx.strokeStyle = rgba(SUMI, 0.35); ctx.lineWidth = w + 1.6; ctx.stroke();
+    ctx.strokeStyle = col || 'rgba(214,236,248,0.95)'; ctx.lineWidth = w; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = Math.max(0.6, w * 0.3); ctx.stroke();
+    // 着水のしぶきと輪
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 1.2;
+    for (var i = 0; i < 2; i++) { var q = (t * 2.5 + i * 0.5) % 1; ctx.globalAlpha = 1 - q; ctx.beginPath(); ctx.ellipse(x1, y1, 3 + q * 12, 1 + q * 2.5, 0, 0, TAU); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  // 細口ケトル（銅）。原点 = 取っ手を握る位置。ang で前に傾く。注ぎ口の先 = (146,-9)
+  var KETTLE_TIP = { x: 146, y: -37 };
+  function drawKettle(ctx, x, y, ang, t, hot) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // 注ぎ口（グースネック）
+    ctx.beginPath(); ctx.moveTo(84, 32); ctx.bezierCurveTo(118, 30, 116, -30, 132, -42); ctx.quadraticCurveTo(142, -48, 147, -38);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 10; ctx.stroke();
+    ctx.strokeStyle = '#b8693a'; ctx.lineWidth = 5.6; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,220,180,0.7)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(98, 27); ctx.bezierCurveTo(112, 22, 112, -24, 128, -38); ctx.stroke();
+    // 取っ手（黒い木）
+    ctx.beginPath(); ctx.moveTo(26, -12); ctx.bezierCurveTo(2, -22, -6, -14, -4, 2); ctx.bezierCurveTo(-3, 18, 8, 32, 26, 34);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 12; ctx.stroke();
+    ctx.strokeStyle = '#3a2416'; ctx.lineWidth = 7; ctx.stroke();
+    // 胴
+    ctx.beginPath(); ctx.moveTo(32, -14); ctx.lineTo(82, -14); ctx.quadraticCurveTo(92, -12, 93, 8); ctx.lineTo(95, 38);
+    ctx.quadraticCurveTo(95, 46, 86, 46); ctx.lineTo(28, 46); ctx.quadraticCurveTo(19, 46, 19, 38); ctx.lineTo(21, 8); ctx.quadraticCurveTo(22, -12, 32, -14); ctx.closePath();
+    var g = ctx.createLinearGradient(19, 0, 95, 0);
+    g.addColorStop(0, '#8a4520'); g.addColorStop(0.3, '#e0965c'); g.addColorStop(0.45, '#f6c08a'); g.addColorStop(0.62, '#c0703c'); g.addColorStop(1, '#7a3a18');
+    inkFill(ctx, g, 3.5);
+    ctx.strokeStyle = 'rgba(60,25,8,0.55)'; ctx.lineWidth = 2; line(ctx, 21, 30, 94, 30);
+    ctx.strokeStyle = 'rgba(255,230,200,0.5)'; ctx.lineWidth = 1.2; line(ctx, 21, 33, 94, 33);
+    // 蓋とつまみ
+    ctx.beginPath(); ctx.ellipse(57, -14, 25, 5, 0, 0, TAU); inkFill(ctx, '#d58a50', 2.5);
+    ctx.beginPath(); ctx.ellipse(57, -21, 7, 5, 0, 0, TAU); inkFill(ctx, '#2b1a10', 2.2);
+    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.beginPath(); ctx.ellipse(54, -23, 3, 1.4, 0, 0, TAU); ctx.fill();
+    // 胴のつや
+    ctx.fillStyle = 'rgba(255,245,225,0.55)'; ctx.beginPath(); ctx.ellipse(44, 10, 4, 16, 0.05, 0, TAU); ctx.fill();
+    ctx.restore();
+    if (hot) { var tp = rotP(KETTLE_TIP.x - 4, KETTLE_TIP.y - 6, ang); steam(ctx, x + tp.x, y + tp.y, t * 1.3, 26, 0.3, 1, 0, 4); }
+  }
+  // 冷水のピッチャー（ガラス）。原点 = 取っ手。注ぎ口の先 = (86,-46)
+  var PITCHER_TIP = { x: 86, y: -46 };
+  function drawPitcher(ctx, x, y, ang, t) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(18, -30); ctx.bezierCurveTo(-6, -32, -8, 24, 18, 26);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 11; ctx.stroke(); ctx.strokeStyle = '#dcebf2'; ctx.lineWidth = 6; ctx.stroke();
+    var body = function () {
+      ctx.beginPath(); ctx.moveTo(16, -40); ctx.lineTo(76, -40); ctx.quadraticCurveTo(80, -44, 88, -47); ctx.lineTo(80, -32);
+      ctx.lineTo(78, 40); ctx.quadraticCurveTo(78, 46, 70, 46); ctx.lineTo(24, 46); ctx.quadraticCurveTo(16, 46, 16, 40); ctx.closePath();
+    };
+    // 中の水（水平を保つ）
+    ctx.save(); body(); ctx.clip();
+    ctx.rotate(-ang);
+    var c = rotP(47, 4, ang), sp = rotP(PITCHER_TIP.x, PITCHER_TIP.y + 8, ang), lv = lerp(c.y - 14, Math.max(c.y - 14, sp.y), sm((ang - 0.3) / 0.6));
+    ctx.fillStyle = 'rgba(150,200,230,0.55)'; ctx.fillRect(-200, lv, 400, 300);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(-200, lv, 400, 2);
+    ctx.restore();
+    body(); glassInk(ctx, 3, 'rgba(225,240,248,0.18)');
+    glassShine(ctx, 26, -30, 26, 34, 3);
+    ctx.restore();
+  }
+
+  // ---- ドリップ
+  var DRIP_SPECK = null;
+  function dripServerPath(ctx, cx) {
+    ctx.beginPath(); ctx.moveTo(cx - 26, 446); ctx.lineTo(cx - 28, 458);
+    ctx.bezierCurveTo(cx - 52, 470, cx - 52, 537, cx - 30, 537); ctx.lineTo(cx + 30, 537);
+    ctx.bezierCurveTo(cx + 52, 537, cx + 52, 470, cx + 28, 458); ctx.lineTo(cx + 26, 446); ctx.closePath();
+  }
+  function coneHW(y, rimY, tipY, rimW, tipW) { return lerp(tipW, rimW, clamp((tipY - y) / (tipY - rimY), 0, 1.2)); }
+  function drawBrewDrip(ctx, t, s, roast) {
+    var d = BW.drip, cx = d.cx, i, q;
+    var bed = clamp(num(s.bed, 0), 0, 1), bloom = clamp(num(s.bloom, 0), 0, 1), srv = clamp(num(s.server, 0), 0, 1.3), over = !!s.over;
+    var done = s.step === 'done', pk = BA.pour;
+    if (done) bed = 0;
+    // できあがりのカップ（右）
+    drawCup(ctx, BW.out.x, BW.out.y, 0.9, 'drip', done ? 1 : 0, t);
+    // ---- サーバー（ガラス）
+    var lvY = d.lv0 - srv * (d.lv0 - d.lv1);
+    ctx.fillStyle = 'rgba(30,15,5,0.25)'; ctx.beginPath(); ctx.ellipse(cx + 2, 538, 46, 6, 0, 0, TAU); ctx.fill();
+    // 取っ手
+    ctx.beginPath(); ctx.moveTo(cx + 30, 462); ctx.bezierCurveTo(cx + 66, 460, cx + 66, 512, cx + 42, 516);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 9; ctx.stroke(); ctx.strokeStyle = '#e4eef2'; ctx.lineWidth = 4.5; ctx.stroke();
+    dripServerPath(ctx, cx); ctx.fillStyle = GLASS_TINT; ctx.fill();
+    ctx.save(); dripServerPath(ctx, cx); ctx.clip();
+    if (srv > 0.005) {
+      var lg = ctx.createLinearGradient(0, lvY, 0, 538); lg.addColorStop(0, '#7a3e18'); lg.addColorStop(0.3, '#4a2410'); lg.addColorStop(1, '#2a1208');
+      ctx.fillStyle = lg; ctx.fillRect(cx - 60, lvY, 120, 540 - lvY);
+      ctx.beginPath(); ctx.ellipse(cx, lvY, 50, 4.5, 0, 0, TAU); ctx.fillStyle = '#a0623a'; ctx.fill();
+      ctx.fillStyle = 'rgba(255,230,190,0.35)'; ctx.beginPath(); ctx.ellipse(cx - 14, lvY - 0.5, 12, 1.3, 0, 0, TAU); ctx.fill();
+    }
+    // 目盛り（左）
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.2;
+    for (i = 1; i <= 4; i++) { var my = d.lv0 - i * 0.25 * (d.lv0 - d.lv1); line(ctx, cx - 40, my, cx - (i % 2 ? 34 : 30), my); }
+    ctx.restore();
+    dripServerPath(ctx, cx); glassInk(ctx, 3, 'rgba(0,0,0,0)');
+    targetMarks(ctx, cx - 44, cx + 44, d.lv1, 1);
+    glassShine(ctx, cx - 36, 476, cx - 38, 520, 3.4);
+    ctx.beginPath(); ctx.ellipse(cx, 446, 27, 5, 0, 0, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.6; ctx.stroke();
+    // ---- 落ちるしずく（ドリッパーの先 → サーバーの液面）
+    var flow = done ? 0 : clamp(bed * 1.6 + (bloom > 0.05 && bed < 0.05 ? 0.15 : 0), 0, 1);
+    if (flow > 0.02) {
+      var y0 = d.tipY + 6, y1 = Math.max(y0 + 6, lvY - 1);
+      if (flow > 0.55) {
+        ctx.strokeStyle = '#3d2314'; ctx.lineWidth = 1 + (flow - 0.55) * 4; line(ctx, cx, y0, cx + Math.sin(t * 17) * 0.4, y1);
+      }
+      for (i = 0; i < 3; i++) {
+        q = (t * (1.4 + flow * 1.6) + i / 3) % 1;
+        if (q > flow * 1.4 + 0.2) continue;
+        var dy = lerp(y0, y1, q * q);
+        ctx.fillStyle = '#3d2314'; ctx.beginPath(); ctx.ellipse(cx, dy, 2.2, 3.2, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,220,180,0.7)'; circle(ctx, cx - 0.7, dy - 1, 0.8); ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(255,235,210,0.5)'; ctx.lineWidth = 1;
+      q = (t * 2) % 1; ctx.globalAlpha = 1 - q; ctx.beginPath(); ctx.ellipse(cx, y1, 3 + q * 10, 1 + q * 1.8, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (srv > 0.15) steam(ctx, cx + 20, 450, t * 0.9, 30, 0.18 * Math.min(1, srv), 1, 0, 4);
+    // ---- ドリッパー（ガラス V60 ＋ ペーパー）
+    var rimY = d.rimY, tipY = d.tipY, rW = d.rimW;
+    var gTopC = 406 - bloom * 16, gTopE = 407 - bloom * 4;            // 粉の表面（中央・縁）
+    var wY = bed > 0.01 ? lerp(gTopC - 2, rimY - 4, bed) : null;
+    if (over) wY = rimY - 7 + Math.sin(t * 9) * 0.8;
+    // 台座
+    ctx.beginPath(); ctx.ellipse(cx, 441, 36, 6, 0, 0, TAU); inkFill(ctx, 'rgba(225,240,248,0.5)', 2.6);
+    ctx.beginPath(); ctx.ellipse(cx, 437, 36, 6, 0, 0, TAU); inkFill(ctx, 'rgba(235,245,250,0.6)', 2.6);
+    // 取っ手（右）
+    ctx.beginPath(); ctx.moveTo(cx + 40, 390); ctx.quadraticCurveTo(cx + 70, 392, cx + 62, 414); ctx.quadraticCurveTo(cx + 54, 420, cx + 28, 418);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 9; ctx.stroke(); ctx.strokeStyle = '#e4eef2'; ctx.lineWidth = 4.5; ctx.stroke();
+    // 中身（ペーパーの内側でクリップ）
+    var innerPath = function (inset) {
+      ctx.beginPath(); ctx.moveTo(cx - 5, tipY - 4); ctx.lineTo(cx - rW + inset, rimY - 4);
+      ctx.lineTo(cx + rW - inset, rimY - 4); ctx.lineTo(cx + 5, tipY - 4); ctx.closePath();
+    };
+    ctx.save(); innerPath(5); ctx.clip();
+    // 粉（ふくらむとドーム状に）
+    ctx.beginPath(); ctx.moveTo(cx - 60, gTopE + 2); ctx.quadraticCurveTo(cx, gTopC - (gTopE - gTopC) * 1.1, cx + 60, gTopE + 2); ctx.lineTo(cx + 60, 450); ctx.lineTo(cx - 60, 450); ctx.closePath();
+    var gg = ctx.createLinearGradient(0, gTopC, 0, tipY); gg.addColorStop(0, mix(roastColor(roast), '#2a170c', 0.15)); gg.addColorStop(1, '#1e0f07');
+    ctx.fillStyle = gg; ctx.fill();
+    if (!DRIP_SPECK) { DRIP_SPECK = []; var R = mulberry(911); for (i = 0; i < 46; i++) DRIP_SPECK.push([R() * 100 - 50, R() * 34, 0.6 + R() * 1.3, R()]); }
+    for (i = 0; i < DRIP_SPECK.length; i++) {
+      var sp = DRIP_SPECK[i]; ctx.fillStyle = sp[3] < 0.5 ? 'rgba(150,100,60,0.55)' : 'rgba(15,8,3,0.5)';
+      ctx.fillRect(cx + sp[0], gTopC + 3 + sp[1], sp[2], sp[2]);
+    }
+    // ふくらみの泡とひび
+    if (bloom > 0.04 && (wY == null || wY > gTopC - 3)) {
+      for (i = 0; i < 9; i++) {
+        var bx = cx + (hash(i * 5.1) - 0.5) * 54 * (0.6 + bloom * 0.4), bph = (t * (0.8 + hash(i) * 0.9) + hash(i + 3)) % 1;
+        var byy = gTopC + Math.abs(bx - cx) * Math.abs(bx - cx) * 0.004 * (1 + bloom) - 1;
+        var br = (1.8 + hash(i + 7) * 3) * bloom * (0.5 + bph);
+        ctx.strokeStyle = rgba('#fbe6c0', 0.95 * (1 - bph * 0.7)); ctx.lineWidth = 1.3;
+        circle(ctx, bx, byy, br); ctx.stroke();
+        ctx.fillStyle = rgba('#e8c08a', 0.4 * (1 - bph)); ctx.fill();
+      }
+      ctx.strokeStyle = rgba('#120804', 0.6 * bloom); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(cx - 14, gTopC + 4); ctx.lineTo(cx - 4, gTopC + 1); ctx.lineTo(cx + 3, gTopC + 5); ctx.lineTo(cx + 15, gTopC + 2); ctx.stroke();
+    }
+    // 湯（湯面）
+    if (wY != null) {
+      ctx.fillStyle = over ? 'rgba(190,105,40,0.9)' : 'rgba(176,100,40,0.86)';
+      ctx.fillRect(cx - 60, wY, 120, gTopC - wY + 30);
+      var whw = coneHW(wY, rimY - 4, tipY - 4, rW - 5, 5);
+      ctx.beginPath(); ctx.ellipse(cx, wY, whw, Math.max(1.5, whw * 0.16), 0, 0, TAU); ctx.fillStyle = over ? '#e0a868' : '#d39a5c'; ctx.fill(); ctx.strokeStyle = 'rgba(255,245,225,0.8)'; ctx.lineWidth = 1.4; ctx.stroke();
+      // 泡（注いでいる所）
+      if (pk > 0.1 || over) {
+        for (i = 0; i < 8; i++) {
+          var fx = cx + (hash(i * 2.2) - 0.5) * whw * 1.4, fq = (t * 1.5 + hash(i)) % 1;
+          ctx.fillStyle = rgba('#f4dcb4', 0.8 * (1 - fq)); circle(ctx, fx, wY + (hash(i + 1) - 0.5) * 2, 1 + fq * 2); ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+    // ペーパー（濡れたところは透ける）
+    var pTop = rimY - 9;
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(cx - 5, tipY - 2); ctx.lineTo(cx - rW + 3, pTop + 4); ctx.lineTo(cx + rW - 3, pTop + 4); ctx.lineTo(cx + 5, tipY - 2); ctx.closePath(); ctx.clip();
+    var wet = wY != null ? wY : gTopC;
+    ctx.fillStyle = 'rgba(250,244,228,0.86)'; ctx.fillRect(cx - 70, pTop - 6, 140, wet - pTop + 6);
+    ctx.fillStyle = 'rgba(236,214,180,0.1)'; ctx.fillRect(cx - 70, wet, 140, 80);
+    ctx.strokeStyle = 'rgba(160,130,90,0.35)'; ctx.lineWidth = 1;
+    for (i = -3; i <= 3; i++) line(ctx, cx + i * 2, tipY - 4, cx + i * 13, pTop + 6);
+    ctx.restore();
+    // ペーパーの上の縁（ぎざぎざ）
+    ctx.beginPath(); ctx.moveTo(cx - rW + 2, pTop + 4);
+    for (i = 0; i <= 12; i++) ctx.lineTo(cx - rW + 2 + i * (rW - 2) * 2 / 12, pTop + (i % 2 ? 0 : 3));
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 2; ctx.stroke();
+    ctx.lineTo(cx + rW - 2, pTop + 6); ctx.lineTo(cx - rW + 2, pTop + 6); ctx.fillStyle = '#fbf6ea'; ctx.fill();
+    // ガラスのコーン
+    ctx.beginPath(); ctx.moveTo(cx - 12, tipY); ctx.lineTo(cx - rW, rimY); ctx.lineTo(cx + rW, rimY); ctx.lineTo(cx + 12, tipY); ctx.closePath();
+    ctx.fillStyle = 'rgba(225,240,248,0.16)'; ctx.fill(); ctx.strokeStyle = SUMI; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.2;
+    for (i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(cx + i * 4, tipY - 2); ctx.quadraticCurveTo(cx + i * 14 + 8, (rimY + tipY) / 2, cx + i * 20 + 4, rimY + 3); ctx.stroke(); }
+    glassShine(ctx, cx - rW + 9, rimY + 6, cx - 16, tipY - 8, 3);
+    ctx.beginPath(); ctx.ellipse(cx, rimY, rW, 8, 0, PI, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, rimY, rW, 8, 0, 0, PI); ctx.lineWidth = 3; ctx.stroke();
+    // あふれそう: 縁が赤く脈打ち、外側をつたう筋
+    if (over) {
+      var pul = 0.6 + 0.4 * Math.sin(t * 10);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; lampGlow(ctx, cx, rimY, 80, 0.75 * pul, '#ff5a2a'); ctx.restore();
+      ctx.beginPath(); ctx.ellipse(cx, rimY, rW + 2, 9, 0, 0, TAU); ctx.strokeStyle = rgba(P.shu, 0.9 * pul); ctx.lineWidth = 3; ctx.stroke();
+      var rq = (t * 0.9) % 1;
+      ctx.strokeStyle = 'rgba(120,70,30,0.85)'; ctx.lineWidth = 3;
+      line(ctx, cx - rW + 2, rimY + 2, lerp(cx - rW + 2, cx - 16, rq), lerp(rimY + 2, tipY - 6, rq));
+      ctx.fillStyle = 'rgba(120,70,30,0.9)'; circle(ctx, lerp(cx - rW + 2, cx - 16, rq), lerp(rimY + 2, tipY - 6, rq) + 2, 3); ctx.fill();
+    }
+    // 蒸らしの香り
+    if (bloom > 0.05 && !done) { ctx.globalAlpha = 0.8; drawAroma(ctx, cx, rimY - 8, t, bloom * 0.55); ctx.globalAlpha = 1; }
+    else if (wY != null) steam(ctx, cx, rimY - 8, t, 34, 0.25, 2, 22, 5);
+    return { streamTo: wY != null ? wY : gTopC - 1, cx: cx };
+  }
+
+  // ---- フレンチプレス
+  function pressLiquidCol(steep) { return mix('#b8803f', '#2a150a', sm(clamp(steep, 0, 1))); }
+  function drawPlungerAssembly(ctx, cx, meshY, rod, lidY, onGlass, push) {
+    var knobY = meshY - rod;
+    // ロッド
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 6; line(ctx, cx, knobY, cx, meshY);
+    ctx.strokeStyle = '#c9ccd0'; ctx.lineWidth = 3; line(ctx, cx, knobY, cx, meshY);
+    // 網（フィルター）
+    ctx.beginPath(); ctx.ellipse(cx, meshY, 34, 5, 0, 0, TAU); inkFill(ctx, 'rgba(190,195,200,0.9)', 2.4);
+    ctx.save(); ctx.clip(); ctx.strokeStyle = 'rgba(60,60,70,0.55)'; ctx.lineWidth = 0.8;
+    for (var i = -6; i <= 6; i++) { line(ctx, cx + i * 6, meshY - 6, cx + i * 6 + 3, meshY + 6); line(ctx, cx + i * 6, meshY - 6, cx + i * 6 - 3, meshY + 6); }
+    ctx.restore();
+    ctx.strokeStyle = '#8a8f96'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(cx, meshY + 2, 34, 5, 0, 0.1, PI - 0.1); ctx.stroke();
+    // 蓋
+    if (lidY != null) {
+      ctx.beginPath(); ctx.moveTo(cx - 40, lidY + 4); ctx.lineTo(cx - 40, lidY - 1); ctx.quadraticCurveTo(cx, lidY - 16, cx + 40, lidY - 1); ctx.lineTo(cx + 40, lidY + 4);
+      ctx.ellipse(cx, lidY + 4, 40, 5, 0, 0, PI, false); ctx.closePath();
+      var lg = ctx.createLinearGradient(cx - 40, 0, cx + 40, 0); lg.addColorStop(0, '#8c6a1a'); lg.addColorStop(0.35, '#f0d27a'); lg.addColorStop(1, '#7a5a14');
+      inkFill(ctx, lg, 2.8);
+      ctx.strokeStyle = SUMI; ctx.lineWidth = 6; line(ctx, cx, knobY, cx, lidY - 6);
+      ctx.strokeStyle = '#d8dadd'; ctx.lineWidth = 3; line(ctx, cx, knobY, cx, lidY - 6);
+    }
+    // つまみ（黒い玉）
+    var sq = push || 0;
+    ctx.beginPath(); ctx.ellipse(cx, knobY - 6 + sq, 10 + sq, 9 - sq * 0.6, 0, 0, TAU); inkFill(ctx, '#2b1d14', 2.6);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(cx - 3, knobY - 9, 3, 2, -0.4, 0, TAU); ctx.fill();
+    return knobY;
+  }
+  function drawBrewPress(ctx, t, s, roast) {
+    var pr = BW.press, cx = pr.cx, hw = pr.hw, i, q;
+    var water = clamp(num(s.water, 0), 0, 1.3), steep = clamp(num(s.steep, 0), 0, 1), pl = clamp(num(s.plunger, 0), 0, 1);
+    var step = s.step || 'fill', done = step === 'done', fill = step === 'fill';
+    var wY = pr.lv0 - water * (pr.lv0 - pr.lv1), meshY = lerp(pr.mesh0, pr.mesh1, pl);
+    if (fill) drawPlungerAssembly(ctx, BW.out.x, 532, pr.rod, 522, false, 0);
+    else drawCup(ctx, BW.out.x, BW.out.y, 0.9, 'press', done ? 1 : 0, t);
+    // 影
+    ctx.fillStyle = 'rgba(30,15,5,0.25)'; ctx.beginPath(); ctx.ellipse(cx + 6, 538, 52, 6, 0, 0, TAU); ctx.fill();
+    // 取っ手（右）
+    ctx.beginPath(); ctx.moveTo(cx + hw, 430); ctx.bezierCurveTo(cx + hw + 34, 428, cx + hw + 32, 508, cx + hw, 510);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 13; ctx.stroke(); ctx.strokeStyle = '#2b1d14'; ctx.lineWidth = 8; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx + hw + 10, 440); ctx.bezierCurveTo(cx + hw + 24, 450, cx + hw + 24, 490, cx + hw + 12, 500); ctx.stroke();
+    // 中身
+    var top = pr.top, bot = pr.bot;
+    ctx.beginPath(); rrect(ctx, cx - hw, top, hw * 2, bot - top, 5); ctx.fillStyle = GLASS_TINT; ctx.fill();
+    ctx.save(); ctx.beginPath(); rrect(ctx, cx - hw + 2, top, hw * 2 - 4, bot - top, 4); ctx.clip();
+    if (water > 0.005) {
+      var col = pressLiquidCol(steep);
+      if (meshY > wY + 2 && !fill) {
+        // 網より上: 澄んだコーヒー / 下: 粉がぎゅっと
+        ctx.fillStyle = rgba(mix(col, '#7a4422', 0.25), 0.85); ctx.fillRect(cx - 60, wY, 120, meshY - wY);
+        ctx.fillStyle = mix(col, '#140904', 0.55); ctx.fillRect(cx - 60, meshY, 120, 140);
+        for (i = 0; i < 30; i++) { ctx.fillStyle = i % 2 ? 'rgba(150,100,60,0.5)' : 'rgba(10,5,2,0.5)'; ctx.fillRect(cx - hw + 4 + hash(i) * (hw * 2 - 8), meshY + 4 + hash(i + 40) * (bot - meshY - 6), 1.6, 1.6); }
+      } else {
+        ctx.fillStyle = rgba(col, 0.88); ctx.fillRect(cx - 60, wY, 120, 140);
+        // 浮いた粉の層（クラスト）と漂う粉
+        var cr = 7 + 3 * (1 - steep);
+        ctx.fillStyle = mix(roastColor(roast), '#1e0f06', 0.45); ctx.fillRect(cx - 60, wY, 120, cr);
+        for (i = 0; i < 22; i++) { ctx.fillStyle = i % 3 ? 'rgba(170,115,70,0.6)' : 'rgba(10,5,2,0.6)'; ctx.fillRect(cx - hw + 4 + hash(i * 2) * (hw * 2 - 8), wY + hash(i + 11) * cr, 1.8, 1.8); }
+        for (i = 0; i < 16; i++) {
+          var fy = wY + cr + ((hash(i * 3) + t * 0.03 * (1 + hash(i))) % 1) * (bot - wY - cr);
+          ctx.fillStyle = 'rgba(40,20,8,0.45)'; ctx.fillRect(cx - hw + 5 + hash(i + 70) * (hw * 2 - 10) + Math.sin(t + i) * 2, fy, 1.5, 1.5);
+        }
+      }
+      ctx.beginPath(); ctx.ellipse(cx, wY, hw - 2, 4, 0, 0, TAU); ctx.fillStyle = mix(pressLiquidCol(steep), '#d8a870', 0.35); ctx.fill();
+      // 泡の粒
+      ctx.fillStyle = 'rgba(240,215,170,0.7)'; for (i = 0; i < 6; i++) { circle(ctx, cx - 24 + i * 9, wY + Math.sin(i * 2 + t) * 0.8, 1.3 + hash(i) * 0.8); ctx.fill(); }
+    }
+    ctx.restore();
+    // 網とロッド（ガラスの中は少し霞む）
+    var knobY = null;
+    if (!fill) {
+      ctx.save(); ctx.beginPath(); ctx.rect(cx - 80, 0, 160, BW.base); ctx.clip();
+      knobY = drawPlungerAssembly(ctx, cx, meshY, pr.rod, pr.lid, true, BA.push * (step === 'press' ? 3 : 0));
+      ctx.restore();
+    }
+    // ガラス
+    ctx.beginPath(); rrect(ctx, cx - hw, top, hw * 2, bot - top, 5); glassInk(ctx, 3, 'rgba(225,240,248,0.12)');
+    glassShine(ctx, cx - hw + 8, top + 10, cx - hw + 8, bot - 12, 3.4);
+    targetMarks(ctx, cx - hw, cx + hw, pr.lv1, 1);
+    // 金の枠と脚
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 7; line(ctx, cx - hw - 1, top + 6, cx - hw - 1, bot); line(ctx, cx + hw + 1, top + 6, cx + hw + 1, bot);
+    ctx.strokeStyle = P.gold; ctx.lineWidth = 3.5; line(ctx, cx - hw - 1, top + 6, cx - hw - 1, bot); line(ctx, cx + hw + 1, top + 6, cx + hw + 1, bot);
+    ctx.beginPath(); rrect(ctx, cx - hw - 6, bot - 2, hw * 2 + 12, 10, 3); inkFill(ctx, '#c9a227', 2.6);
+    ctx.fillStyle = 'rgba(255,245,200,0.6)'; ctx.fillRect(cx - hw - 2, bot, hw * 2 + 4, 1.6);
+    ctx.beginPath(); rrect(ctx, cx - hw - 3, top + 18, hw * 2 + 6, 7, 2); inkFill(ctx, '#c9a227', 2.2);
+    // 注ぎ口
+    ctx.beginPath(); ctx.moveTo(cx - hw, top + 2); ctx.lineTo(cx - hw - 9, top - 3); ctx.lineTo(cx - hw, top + 10); ctx.closePath(); inkFill(ctx, '#d8b84a', 2);
+    if (fill) { ctx.beginPath(); ctx.ellipse(cx, top, hw, 5, 0, 0, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.6; ctx.stroke(); }
+    // ブシャッ
+    if (s.splash) {
+      splashDrops(ctx, t, cx, pr.lid - 4, hw, '#4a2610', 14, 1);
+      ctx.fillStyle = 'rgba(70,36,14,0.8)';
+      for (i = 0; i < 3; i++) { q = (t * 0.7 + i * 0.33) % 1; ctx.beginPath(); ctx.ellipse(cx - hw + 10 + i * 26, top + 6 + q * 60, 2.4, 4 + q * 3, 0, 0, TAU); ctx.fill(); }
+    }
+    if (!fill && steep > 0.05 && !s.splash) steam(ctx, cx - 20, pr.lid - 10, t, 30, 0.22, 2, 26, 4);
+    return { streamTo: water > 0.005 ? wY : bot - 4, knobY: knobY, cx: cx };
+  }
+
+  // ---- 水出し
+  function coldJarPath(ctx, cx, hw, mouth) {
+    ctx.beginPath(); ctx.moveTo(cx - 40, mouth); ctx.lineTo(cx - 40, mouth + 12);
+    ctx.quadraticCurveTo(cx - hw, mouth + 14, cx - hw, mouth + 30); ctx.lineTo(cx - hw, 528); ctx.quadraticCurveTo(cx - hw, 538, cx - hw + 10, 538);
+    ctx.lineTo(cx + hw - 10, 538); ctx.quadraticCurveTo(cx + hw, 538, cx + hw, 528); ctx.lineTo(cx + hw, mouth + 30);
+    ctx.quadraticCurveTo(cx + hw, mouth + 14, cx + 40, mouth + 12); ctx.lineTo(cx + 40, mouth); ctx.closePath();
+  }
+  function drawFilterBag(ctx, t, bx, by, wetK, roast) {
+    ctx.save(); ctx.translate(bx, by);
+    var bagPath = function () { ctx.beginPath(); ctx.moveTo(-6, -34); ctx.bezierCurveTo(-34, -24, -32, 30, -2, 33); ctx.bezierCurveTo(32, 30, 34, -24, 6, -34); ctx.closePath(); };
+    bagPath(); ctx.fillStyle = mix('#efe6d2', '#b89a74', wetK); ctx.fill();
+    ctx.save(); ctx.clip();
+    ctx.fillStyle = rgba(mix(roastColor(roast), '#24130a', 0.5), 0.88); ctx.beginPath(); ctx.ellipse(0, 12, 26, 22, 0, 0, TAU); ctx.fill();
+    for (var i = 0; i < 26; i++) { ctx.fillStyle = i % 2 ? 'rgba(160,110,70,0.6)' : 'rgba(15,8,3,0.6)'; ctx.fillRect(-22 + hash(i) * 44, -4 + hash(i + 30) * 34, 1.8, 1.8); }
+    ctx.strokeStyle = 'rgba(255,250,235,0.35)'; ctx.lineWidth = 0.8;
+    for (i = -6; i <= 6; i++) { line(ctx, i * 6 - 20, -34, i * 6 + 20, 34); line(ctx, i * 6 + 20, -34, i * 6 - 20, 34); }
+    ctx.restore();
+    bagPath(); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.6; ctx.stroke();
+    // 口の絞り
+    ctx.beginPath(); ctx.ellipse(0, -34, 8, 3.5, 0, 0, TAU); inkFill(ctx, '#efe6d2', 2);
+    ctx.strokeStyle = P.shu; ctx.lineWidth = 2.4; line(ctx, -7, -30, 7, -30);
+    ctx.restore();
+  }
+  function drawBrewCold(ctx, t, s, roast) {
+    var cd = BW.cold, cx = cd.cx, hw = cd.hw, i, q;
+    var water = clamp(num(s.water, 0), 0, 1.3), steep = clamp(num(s.steep, 0), 0, 1), pl = clamp(num(s.plunger, 0), 0, 1);
+    var step = s.step || 'fill', done = step === 'done';
+    var wY = cd.lv0 - water * (cd.lv0 - cd.lv1), by = lerp(cd.bag0, cd.bag1, pl), bagBot = by + 33;
+    drawCup(ctx, BW.out.x, BW.out.y, 0.9, 'cold', done ? 1 : 0, t);
+    ctx.fillStyle = 'rgba(30,15,5,0.25)'; ctx.beginPath(); ctx.ellipse(cx + 4, 538, hw + 8, 6, 0, 0, TAU); ctx.fill();
+    // 中の袋（水より先に描き、水の色をかぶせる）
+    var inWater = water > 0.02 && bagBot > wY + 4;
+    ctx.save(); coldJarPath(ctx, cx, hw, cd.mouth); ctx.clip();
+    drawFilterBag(ctx, t, cx, by, water > 0.02 ? 0.6 : 0.15, roast);
+    ctx.restore();
+    // 水（コーヒー色に染まっていく）
+    ctx.save(); coldJarPath(ctx, cx, hw, cd.mouth); ctx.clip();
+    ctx.fillStyle = 'rgba(240,248,252,0.25)'; ctx.fillRect(cx - 80, cd.mouth, 160, Math.max(0, (water > 0.005 ? wY : 540) - cd.mouth));
+    if (water > 0.005) {
+      var col = mix('#bcd8e6', '#3a1f0e', sm(steep));
+      ctx.fillStyle = rgba(col, lerp(0.4, 0.93, sm(steep))); ctx.fillRect(cx - 80, wY, 160, 160);
+      ctx.beginPath(); ctx.ellipse(cx, wY, hw - 2, 4.5, 0, 0, TAU); ctx.fillStyle = rgba(mix(col, '#ffffff', 0.25), 0.8); ctx.fill();
+      // 袋から溶け出す色のもや
+      if (inWater && steep < 0.95) {
+        ctx.lineCap = 'round';
+        for (i = 0; i < 5; i++) {
+          var ph = (t * 0.12 + hash(i)) % 1, sx = cx + (i - 2) * 9;
+          ctx.strokeStyle = rgba('#5a3018', 0.28 * Math.sin(ph * PI) * (1 - steep * 0.7)); ctx.lineWidth = 6 + ph * 8;
+          ctx.beginPath(); ctx.moveTo(sx, by + 10);
+          ctx.bezierCurveTo(sx + Math.sin(t * 0.7 + i) * 20, by + 10 - ph * 30, sx + (i - 2) * 12, by + 30 + ph * 20, sx + (i - 2) * 16 + Math.sin(t * 0.5 + i) * 6, Math.min(530, by + 40 + ph * 40));
+          ctx.stroke();
+        }
+      }
+    }
+    // 結露の粒
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    for (i = 0; i < 14; i++) { var dy = ((t * 0.05 + hash(i)) % 1) * 20; circle(ctx, cx - hw + 6 + hash(i + 4) * (hw * 2 - 12), cd.mouth + 40 + hash(i + 2) * 80 + dy, 1 + hash(i) * 1.2); ctx.fill(); }
+    ctx.restore();
+    // 持ち上げた袋（瓶の口より上の部分）と、したたり
+    if (by - 34 < cd.mouth) {
+      ctx.save(); ctx.beginPath(); ctx.rect(cx - 200, 0, 400, cd.mouth + 1); ctx.clip();
+      drawFilterBag(ctx, t, cx, by, 0.6, roast);
+      ctx.restore();
+    }
+    if (!inWater && pl > 0.05) {
+      var dc = mix('#bcd8e6', '#3a1f0e', sm(steep));
+      for (i = 0; i < 3; i++) {
+        q = (t * 1.8 + i / 3) % 1;
+        var dyy = lerp(bagBot, Math.max(bagBot + 4, wY), q * q);
+        ctx.fillStyle = dc; ctx.beginPath(); ctx.ellipse(cx + (i - 1) * 7, dyy, 2, 3, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = SUMI; ctx.lineWidth = 0.8; ctx.stroke();
+      }
+    }
+    // 瓶
+    coldJarPath(ctx, cx, hw, cd.mouth); glassInk(ctx, 3, 'rgba(225,240,248,0.1)');
+    glassShine(ctx, cx - hw + 9, cd.mouth + 34, cx - hw + 9, 520, 3.6);
+    targetMarks(ctx, cx - hw, cx + hw, cd.lv1, 1);
+    // ねじ山
+    ctx.strokeStyle = 'rgba(26,22,18,0.6)'; ctx.lineWidth = 1.6; line(ctx, cx - 40, cd.mouth + 4, cx + 40, cd.mouth + 6); line(ctx, cx - 40, cd.mouth + 8, cx + 40, cd.mouth + 10);
+    ctx.beginPath(); ctx.ellipse(cx, cd.mouth, 40, 5, 0, 0, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.6; ctx.stroke();
+    // ラベル（和紙に「水出し」の代わりに藍の柳）
+    ctx.save(); ctx.translate(cx + 20, 488); ctx.rotate(0.04);
+    ctx.beginPath(); rrect(ctx, -12, -16, 24, 30, 2); inkFill(ctx, '#f6eedd', 1.8);
+    ctx.strokeStyle = P.ai; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-4, -10); ctx.quadraticCurveTo(4, -4, 2, 10); ctx.stroke();
+    ctx.fillStyle = P.ai; for (i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(-1 + i * 2.5, -4 + i * 5, 1.5, 3.4, 0.6, 0, TAU); ctx.fill(); }
+    ctx.restore();
+    // 割り箸（袋のひもを結ぶ）とひも
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 7; line(ctx, cx - 60, cd.mouth - 3, cx + 62, cd.mouth - 6);
+    ctx.strokeStyle = '#e2c792'; ctx.lineWidth = 4; line(ctx, cx - 60, cd.mouth - 3, cx + 62, cd.mouth - 6);
+    var knot = step === 'press' || pl > 0.02 ? null : { x: cx + 18, y: cd.mouth - 5 };
+    ctx.strokeStyle = '#efe6d2'; ctx.lineWidth = 1.8;
+    if (!knot) { // 一柳がひもを持って引き上げる
+      ctx.strokeStyle = SUMI; ctx.lineWidth = 3.4; line(ctx, cx, by - 36, cx, by - 36 - 44);
+      ctx.strokeStyle = '#efe6d2'; ctx.lineWidth = 1.8; line(ctx, cx, by - 36, cx, by - 36 - 44);
+    } else {
+      ctx.beginPath(); ctx.moveTo(cx, by - 36); ctx.quadraticCurveTo(cx + 4, (by - 36 + knot.y) / 2, knot.x, knot.y); ctx.stroke();
+      ctx.fillStyle = '#efe6d2'; circle(ctx, knot.x, knot.y, 3); ctx.fill(); ctx.strokeStyle = SUMI; ctx.lineWidth = 1; ctx.stroke();
+    }
+    if (s.splash) splashDrops(ctx, t, cx, cd.mouth - 4, 30, '#6a4a30', 12, 1);
+    return { streamTo: water > 0.005 ? wY : 530, bagTop: by - 36, cx: cx, knotted: !!knot };
+  }
+
+  // ---- エスプレッソ / ラテ（小さなエスプレッソマシン）
+  var espCache = { cv: null, s: 0 };
+  var EB = { x: 700, y: 312, w: 190, h: 230 };
+  function paintEspStatic(x) {
+    var e = BW.esp, i;
+    x.lineJoin = 'round'; x.lineCap = 'round';
+    x.fillStyle = 'rgba(30,15,5,0.28)'; x.beginPath(); x.ellipse(822, 538, 70, 6, 0, 0, TAU); x.fill();
+    // 受け皿（ドリップトレイ）
+    x.beginPath(); rrect(x, 758, 524, 128, 14, 4); inkFill(x, '#9aa0a6', 2.6);
+    x.strokeStyle = 'rgba(40,40,46,0.6)'; x.lineWidth = 1.2; for (i = 0; i < 12; i++) line(x, 764 + i * 10, 527, 764 + i * 10, 533);
+    x.fillStyle = 'rgba(255,255,255,0.5)'; x.fillRect(762, 525.5, 120, 1.5);
+    // 後ろの柱
+    x.beginPath(); rrect(x, 840, 430, 44, 98, 6);
+    var cg = x.createLinearGradient(840, 0, 884, 0); cg.addColorStop(0, '#d9c7a2'); cg.addColorStop(0.4, '#f6ecd6'); cg.addColorStop(1, '#c4b08a');
+    inkFill(x, cg, 3);
+    // 本体
+    x.beginPath(); rrect(x, 748, 334, 136, 112, 16);
+    var bg = x.createLinearGradient(0, 334, 0, 446); bg.addColorStop(0, '#f8efdc'); bg.addColorStop(0.6, '#ecdcb8'); bg.addColorStop(1, '#cdb88e');
+    inkFill(x, bg, 3.5);
+    x.fillStyle = 'rgba(255,255,255,0.45)'; x.beginPath(); rrect(x, 756, 340, 120, 8, 4); x.fill();
+    // 真鍮の帯
+    [[352, 5], [430, 6]].forEach(function (b) { x.beginPath(); x.rect(749, b[0], 134, b[1]); inkFill(x, '#c9a227', 1.6); });
+    // 柳の紋（朱の丸）
+    x.beginPath(); x.arc(804, 392, 15, 0, TAU); inkFill(x, P.shu, 2.6);
+    x.strokeStyle = '#f2ead8'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(800, 382); x.quadraticCurveTo(808, 388, 806, 402); x.stroke();
+    x.fillStyle = '#f2ead8'; for (i = 0; i < 3; i++) { x.beginPath(); x.ellipse(803 + i * 2.5, 387 + i * 5, 1.6, 3.6, 0.6, 0, TAU); x.fill(); }
+    // 圧力計の枠
+    x.beginPath(); x.arc(856, 384, 17, 0, TAU); inkFill(x, '#c9a227', 2.6);
+    x.beginPath(); x.arc(856, 384, 12.5, 0, TAU); inkFill(x, '#fbf7ee', 1.6);
+    x.strokeStyle = P.shu; x.lineWidth = 2.4; x.beginPath(); x.arc(856, 384, 9.5, -0.6, 0.4); x.stroke();
+    x.strokeStyle = P.green; x.beginPath(); x.arc(856, 384, 9.5, -1.6, -0.6); x.stroke();
+    // 上のカップ温め（伏せたデミタス）
+    x.strokeStyle = SUMI; x.lineWidth = 3; line(x, 760, 334, 872, 334);
+    [784, 818, 852].forEach(function (cx2, k) {
+      x.beginPath(); x.moveTo(cx2 - 12, 333); x.lineTo(cx2 - 9, 318); x.quadraticCurveTo(cx2, 314, cx2 + 9, 318); x.lineTo(cx2 + 12, 333); x.closePath();
+      inkFill(x, k === 1 ? '#f2e3c6' : '#fbf7ee', 2.4);
+      x.strokeStyle = k === 1 ? P.yanagi : P.shu; x.lineWidth = 1.6; line(x, cx2 - 10, 326, cx2 + 10, 326);
+    });
+    // スチームのつまみ
+    x.beginPath(); x.arc(770, 414, 8, 0, TAU); inkFill(x, '#c9a227', 2);
+    x.beginPath(); x.arc(770, 414, 5, 0, TAU); inkFill(x, '#2b1d14', 1.6);
+    x.fillStyle = 'rgba(255,255,255,0.5)'; x.beginPath(); x.arc(768.5, 412.5, 1.6, 0, TAU); x.fill();
+    // スチームノズル
+    x.beginPath(); x.moveTo(750, 432); x.lineTo(730, 434); x.quadraticCurveTo(720, 436, 719, 448); x.lineTo(e.wandTip.x, e.wandTip.y);
+    x.strokeStyle = SUMI; x.lineWidth = 8; x.stroke(); x.strokeStyle = '#d2d6da'; x.lineWidth = 4.4; x.stroke();
+    x.strokeStyle = 'rgba(255,255,255,0.8)'; x.lineWidth = 1.2; line(x, 718.5, 450, 717.5, e.wandTip.y - 4);
+    // グループヘッド
+    x.beginPath(); rrect(x, e.gx - 20, e.gy - 2, 40, 16, 3);
+    var gg = x.createLinearGradient(e.gx - 20, 0, e.gx + 20, 0); gg.addColorStop(0, '#8c6a1a'); gg.addColorStop(0.4, '#f0d27a'); gg.addColorStop(1, '#7a5a14');
+    inkFill(x, gg, 2.6);
+    x.strokeStyle = 'rgba(60,40,10,0.5)'; x.lineWidth = 1; for (i = 0; i < 5; i++) line(x, e.gx - 14 + i * 7, e.gy + 1, e.gx - 14 + i * 7, e.gy + 11);
+    // レバーの台座
+    x.beginPath(); x.arc(e.pivot.x, e.pivot.y, 7, 0, TAU); inkFill(x, '#c9a227', 2.4);
+  }
+  function ensureEsp(ctx) {
+    var s = Math.min(2, Math.max(1, Math.round(devScale(ctx) * 4) / 4));
+    if (espCache.cv && espCache.s === s) return espCache.cv;
+    var cv = makeCanvas(EB.w * s, EB.h * s), x = cv.getContext('2d');
+    x.scale(s, s); x.translate(-EB.x, -EB.y);
+    paintEspStatic(x);
+    espCache.cv = cv; espCache.s = s;
+    return cv;
+  }
+  function portafilter(ctx, cx, rimY, handleTo, grounds, tampK) {
+    // ハンドル
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 11; line(ctx, cx, rimY + 6, handleTo.x, handleTo.y);
+    ctx.strokeStyle = '#2b1d14'; ctx.lineWidth = 7; line(ctx, cx + (handleTo.x > cx ? 22 : -22), rimY + 6 + (handleTo.y - rimY - 6) * 0.35, handleTo.x, handleTo.y);
+    ctx.strokeStyle = '#c9a227'; ctx.lineWidth = 7; line(ctx, cx, rimY + 6, cx + (handleTo.x > cx ? 22 : -22), rimY + 6 + (handleTo.y - rimY - 6) * 0.35);
+    // 注ぎ口
+    ctx.beginPath(); ctx.rect(cx - 9, rimY + 14, 6, 6); ctx.rect(cx + 3, rimY + 14, 6, 6); inkFill(ctx, '#b8bcc0', 1.6);
+    // バスケット
+    ctx.beginPath(); ctx.moveTo(cx - 20, rimY); ctx.lineTo(cx - 17, rimY + 15); ctx.lineTo(cx + 17, rimY + 15); ctx.lineTo(cx + 20, rimY); ctx.closePath();
+    var bg = ctx.createLinearGradient(cx - 20, 0, cx + 20, 0); bg.addColorStop(0, '#8d9298'); bg.addColorStop(0.4, '#eef0f2'); bg.addColorStop(1, '#7c8187');
+    inkFill(ctx, bg, 2.6);
+    if (grounds) {
+      var mh = 9 * (1 - clamp(tampK * 1.3, 0, 1));
+      ctx.beginPath(); ctx.moveTo(cx - 19, rimY + 1); ctx.quadraticCurveTo(cx, rimY - mh * 2, cx + 19, rimY + 1);
+      ctx.ellipse(cx, rimY + 1, 19, 3.5, 0, 0, PI, false); ctx.closePath();
+      ctx.fillStyle = tampK > 0.75 ? '#3a2012' : '#5a3820'; ctx.fill(); ctx.strokeStyle = SUMI; ctx.lineWidth = 1.6; ctx.stroke();
+      if (mh > 1) { ctx.fillStyle = 'rgba(160,110,70,0.6)'; for (var i = 0; i < 10; i++) ctx.fillRect(cx - 14 + hash(i) * 28, rimY - mh * 0.8 + hash(i + 9) * mh, 1.4, 1.4); }
+      return rimY - mh;
+    }
+    ctx.beginPath(); ctx.ellipse(cx, rimY, 20, 3.5, 0, 0, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2; ctx.stroke();
+    return rimY;
+  }
+  // タンパーの底の位置（粉の山の上 → 押すほど下へ）
+  function tamperPos(tamp, t) {
+    var e = BW.esp, mh = 9 * (1 - clamp(tamp * 1.3, 0, 1)), gTop = e.tampRim - mh, press = BA.push;
+    var y = tamp > 0.02 || press > 0.1 ? lerp(gTop, e.tampRim + 4, sm(tamp)) : gTop - 6 - Math.sin(t * 3) * 1.5;
+    return { x: e.tampX, y: y, shake: press > 0.3 ? Math.sin(t * 50) * 0.7 * press : 0 };
+  }
+  function espLever() {
+    var e = BW.esp, la = lerp(2.35, -2.25, BA.lever);
+    return { x: e.pivot.x + Math.cos(la) * 36, y: e.pivot.y + Math.sin(la) * 36 };
+  }
+  function turkPot(done) {
+    var tk = BW.turk, hk = done ? 0 : BA.heat, rot = lerp(-0.1, 0, hk), px = lerp(tk.cx - 8, tk.cx, hk), py = lerp(tk.liftY, tk.potY, hk), g = rotP(-104, -72, rot);
+    return { x: px, y: py, rot: rot, hk: hk, grip: { x: px + g.x, y: py + g.y } };
+  }
+  function drawBrewEsp(ctx, t, s, roast, latte) {
+    var e = BW.esp, gx = e.gx, i, q;
+    var step = s.step || 'tamp', done = step === 'done';
+    var tamp = clamp(num(s.tamp, step === 'tamp' ? 0 : 1), 0, 1), shot = clamp(num(s.shot, step === 'tamp' ? 0 : 1), 0, 1.4);
+    var milkTemp = clamp(num(s.milkTemp, done ? 1 : 0), 0, 1.2), milkFoam = clamp(num(s.milkFoam, done ? 1 : 0), 0, 1.3);
+    var res = { cx: gx };
+    ctx.drawImage(ensureEsp(ctx), EB.x, EB.y, EB.w, EB.h);
+    // 圧力計の針（抽出中に上がる）
+    var na = lerp(-2.6, -0.2, BA.lever * (0.85 + 0.05 * Math.sin(t * 20)));
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 1.6; line(ctx, 856, 384, 856 + Math.cos(na) * 10, 384 + Math.sin(na) * 10);
+    ctx.fillStyle = SUMI; circle(ctx, 856, 384, 2); ctx.fill();
+    // レバー（抽出中は上、止めると下）
+    var lv = espLever(), kx = lv.x, ky = lv.y;
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 7; line(ctx, e.pivot.x, e.pivot.y, kx, ky);
+    ctx.strokeStyle = '#d2d6da'; ctx.lineWidth = 3.6; line(ctx, e.pivot.x, e.pivot.y, kx, ky);
+    ctx.beginPath(); ctx.ellipse(kx, ky, 7, 7, 0, 0, TAU); inkFill(ctx, '#2b1d14', 2.4);
+    res.lever = { x: kx, y: ky };
+    // ショットグラス
+    var gt = e.glTop, gb = e.glBot, lvY = e.lv0 - shot * e.lvH;
+    var glassPath = function () { ctx.beginPath(); ctx.moveTo(gx - 18, gt); ctx.lineTo(gx - 15, gb); ctx.lineTo(gx + 15, gb); ctx.lineTo(gx + 18, gt); ctx.closePath(); };
+    glassPath(); ctx.fillStyle = GLASS_TINT; ctx.fill();
+    ctx.save(); glassPath(); ctx.clip();
+    // 目標の帯（0.85〜1.15）
+    ctx.fillStyle = 'rgba(201,162,39,0.22)'; ctx.fillRect(gx - 20, e.lv0 - 1.15 * e.lvH, 40, 0.3 * e.lvH);
+    if (shot > 0.01) {
+      var lg = ctx.createLinearGradient(0, lvY, 0, e.lv0); lg.addColorStop(0, '#4a2410'); lg.addColorStop(1, '#1e0d05');
+      ctx.fillStyle = lg; ctx.fillRect(gx - 20, lvY, 40, e.lv0 - lvY);
+      var cr = Math.min(e.lv0 - lvY, 2 + shot * 4);
+      ctx.fillStyle = '#c8925a'; ctx.fillRect(gx - 20, lvY, 40, cr);
+      ctx.fillStyle = 'rgba(120,60,25,0.6)'; for (i = 0; i < 5; i++) { ctx.beginPath(); ctx.ellipse(gx - 12 + i * 6, lvY + cr * 0.5, 2.2, 0.8, 0, 0, TAU); ctx.fill(); }
+      ctx.beginPath(); ctx.ellipse(gx, lvY, 17, 2.6, 0, 0, TAU); ctx.fillStyle = '#d8a46a'; ctx.fill();
+    }
+    ctx.restore();
+    glassPath(); glassInk(ctx, 2.6, 'rgba(225,240,248,0.16)');
+    ctx.fillStyle = 'rgba(225,240,248,0.5)'; ctx.fillRect(gx - 15, gb - 5, 30, 4);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(gx - 16, gb - 6); ctx.lineTo(gx + 16, gb - 6); ctx.stroke();
+    glassShine(ctx, gx - 12, gt + 5, gx - 11, gb - 9, 2.4);
+    // 目標の刻み（金）
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 4; line(ctx, gx + 9, e.lv0 - e.lvH, gx + 19, e.lv0 - e.lvH);
+    ctx.strokeStyle = P.gold; ctx.lineWidth = 2.2; line(ctx, gx + 9, e.lv0 - e.lvH, gx + 19, e.lv0 - e.lvH);
+    ctx.strokeStyle = 'rgba(201,162,39,0.9)'; ctx.lineWidth = 1.2;
+    line(ctx, gx + 13, e.lv0 - 1.15 * e.lvH, gx + 18, e.lv0 - 1.15 * e.lvH); line(ctx, gx + 13, e.lv0 - 0.85 * e.lvH, gx + 18, e.lv0 - 0.85 * e.lvH);
+    // ポルタフィルター（タンプ中は手前の台、それ以外はマシンに）
+    if (step !== 'tamp') {
+      portafilter(ctx, gx, e.gy + 13, { x: gx + 58, y: e.gy + 32 }, false, 1);
+      // 抽出の流れ（2 本の細い流れが合わさる）
+      var fk = BA.lever;
+      if (fk > 0.05) {
+        ctx.save(); ctx.lineCap = 'round';
+        for (i = -1; i <= 1; i += 2) {
+          ctx.beginPath(); ctx.moveTo(gx + i * 6, e.gy + 33);
+          ctx.quadraticCurveTo(gx + i * 4 + Math.sin(t * 19 + i) * 0.6, (e.gy + 33 + lvY) / 2, gx + i * 1.5, lvY);
+          ctx.strokeStyle = '#2a140a'; ctx.lineWidth = 3.2 * fk; ctx.stroke();
+          ctx.strokeStyle = 'rgba(214,150,80,0.9)'; ctx.lineWidth = 1.2 * fk; ctx.stroke();
+        }
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(240,200,150,0.7)'; ctx.lineWidth = 1; q = (t * 3) % 1;
+        ctx.globalAlpha = 1 - q; ctx.beginPath(); ctx.ellipse(gx, lvY, 3 + q * 9, 0.8 + q * 1.5, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+        drawAroma(ctx, gx - 6, gt - 2, t, 0.35 * fk);
+      } else if (shot > 0.2 && step === 'shot') {
+        q = (t * 1.2) % 1; ctx.fillStyle = '#2a140a'; ctx.beginPath(); ctx.ellipse(gx, lerp(e.gy + 34, lvY, q * q), 1.6, 2.4, 0, 0, TAU); ctx.fill();
+      }
+    }
+    // タンプ台・タンパー
+    var tx = e.tampX, rim = e.tampRim;
+    if (step === 'tamp') {
+      ctx.beginPath(); rrect(ctx, tx - 40, 530, 82, 8, 3); inkFill(ctx, '#2b2b30', 2.4);
+      portafilter(ctx, tx, rim, { x: tx - 56, y: rim + 22 }, true, tamp);
+      var tp = tamperPos(tamp, t), press = BA.push, shake = tp.shake, tb = tp.y;
+      ctx.save(); ctx.translate(tx + shake, tb);
+      ctx.beginPath(); rrect(ctx, -18, -7, 36, 7, 2);
+      var sg = ctx.createLinearGradient(-18, 0, 18, 0); sg.addColorStop(0, '#8d9298'); sg.addColorStop(0.45, '#f2f4f6'); sg.addColorStop(1, '#7c8187');
+      inkFill(ctx, sg, 2.4);
+      ctx.beginPath(); rrect(ctx, -5, -17, 10, 11, 2); inkFill(ctx, '#c9ccd0', 2);
+      ctx.beginPath(); ctx.moveTo(-6, -16); ctx.bezierCurveTo(-15, -22, -14, -40, 0, -42); ctx.bezierCurveTo(14, -40, 15, -22, 6, -16); ctx.closePath();
+      var wg = ctx.createLinearGradient(-14, 0, 14, 0); wg.addColorStop(0, '#6a3e20'); wg.addColorStop(0.4, '#b07c4a'); wg.addColorStop(1, '#5a3218');
+      inkFill(ctx, wg, 2.6);
+      ctx.restore();
+      res.tamperTop = { x: tx + shake, y: tb - 34 };
+      if (press > 0.2) { // ぎゅっ
+        ctx.strokeStyle = rgba(SUMI, 0.7 * press); ctx.lineWidth = 2.2;
+        for (i = -1; i <= 1; i += 2) { line(ctx, tx + i * 26, tb - 4, tx + i * 34, tb - 8); line(ctx, tx + i * 27, tb + 2, tx + i * 37, tb + 1); }
+      }
+    }
+    // ミルクピッチャー（ラテの 'milk' のときは一柳が持つ）
+    if (latte && step === 'milk') {
+      var px = e.pitX, pTop = 466, pBot = 522, warm = clamp(milkTemp, 0, 1);
+      // 中の泡（縁より上にふくらむ）
+      var foamH = Math.max(0, milkFoam - 0.45) * 22;
+      ctx.beginPath(); ctx.ellipse(px, pTop, 21, 5, 0, 0, TAU); ctx.fillStyle = '#fbf6ec'; ctx.fill();
+      if (foamH > 0.5) {
+        ctx.beginPath(); ctx.moveTo(px - 21, pTop); ctx.quadraticCurveTo(px - 18, pTop - foamH * 1.4, px, pTop - foamH * 1.5); ctx.quadraticCurveTo(px + 18, pTop - foamH * 1.4, px + 21, pTop);
+        ctx.closePath(); inkFill(ctx, '#fffaf2', 1.6);
+        ctx.strokeStyle = 'rgba(200,180,150,0.6)'; ctx.lineWidth = 0.8;
+        for (i = 0; i < 6; i++) { circle(ctx, px - 12 + i * 5, pTop - foamH * (0.4 + hash(i) * 0.6), 1.2 + hash(i + 3)); ctx.stroke(); }
+      }
+      // 渦
+      if (BA.steam > 0.1) {
+        ctx.strokeStyle = rgba('#d8c8b0', 0.8 * BA.steam); ctx.lineWidth = 1.2;
+        for (i = 0; i < 2; i++) { var sa = t * 9 + i * PI; ctx.beginPath(); ctx.ellipse(px, pTop - foamH, 12 - i * 5, 2.6 - i, 0, sa, sa + 2.2); ctx.stroke(); }
+      }
+      // 本体（ステンレス。温まると赤みが差す）
+      ctx.beginPath(); ctx.moveTo(px - 21, pTop); ctx.lineTo(px - 25, pBot - 4); ctx.quadraticCurveTo(px - 25, pBot, px - 20, pBot); ctx.lineTo(px + 20, pBot);
+      ctx.quadraticCurveTo(px + 25, pBot, px + 25, pBot - 4); ctx.lineTo(px + 21, pTop + 2); ctx.lineTo(px + 31, pTop - 5); ctx.lineTo(px + 20, pTop - 3);
+      ctx.ellipse(px, pTop, 21, 5, 0, -0.2, PI, false); ctx.closePath();
+      var pg = ctx.createLinearGradient(px - 25, 0, px + 25, 0);
+      pg.addColorStop(0, mix('#8d9298', '#a8807a', warm * 0.6)); pg.addColorStop(0.4, mix('#f4f6f8', '#ffe4d8', warm * 0.7)); pg.addColorStop(1, mix('#7c8187', '#a0706a', warm * 0.6));
+      inkFill(ctx, pg, 2.6);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(px - 15, pTop + 8, 3, pBot - pTop - 16);
+      // 取っ手（左）
+      ctx.beginPath(); ctx.moveTo(px - 22, pTop + 8); ctx.bezierCurveTo(px - 46, pTop + 8, px - 46, pBot - 14, px - 24, pBot - 12);
+      ctx.strokeStyle = SUMI; ctx.lineWidth = 9; ctx.stroke(); ctx.strokeStyle = '#c4c8cc'; ctx.lineWidth = 4.8; ctx.stroke();
+      // 温度計（クリップ式の丸い目盛り）
+      var tmx = px + 12, tmy = pTop - 24;
+      ctx.strokeStyle = SUMI; ctx.lineWidth = 4; line(ctx, tmx, tmy + 8, tmx - 2, pTop + 4); ctx.strokeStyle = '#d2d6da'; ctx.lineWidth = 2; line(ctx, tmx, tmy + 8, tmx - 2, pTop + 4);
+      ctx.beginPath(); ctx.arc(tmx, tmy, 10, 0, TAU); inkFill(ctx, '#fbf7ee', 2.4);
+      ctx.strokeStyle = P.shu; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(tmx, tmy, 7, -0.25, 0.75); ctx.stroke();
+      ctx.strokeStyle = P.green; ctx.beginPath(); ctx.arc(tmx, tmy, 7, -0.9, -0.3); ctx.stroke();
+      var ta = lerp(PI * 0.8, PI * 2.25, clamp(milkTemp, 0, 1.1) / 1.1);
+      ctx.strokeStyle = SUMI; ctx.lineWidth = 1.6; line(ctx, tmx, tmy, tmx + Math.cos(ta) * 7.5, tmy + Math.sin(ta) * 7.5);
+      ctx.fillStyle = P.shu; circle(ctx, tmx, tmy, 1.8); ctx.fill();
+      // 温度の赤い棒（ピッチャーの横）
+      ctx.beginPath(); rrect(ctx, px + 28, pTop + 10, 6, 40, 3); inkFill(ctx, '#fbf7ee', 1.6);
+      ctx.fillStyle = mix('#e8a040', P.shu, warm); ctx.fillRect(px + 29.5, pTop + 48 - 36 * clamp(milkTemp, 0, 1), 3, 36 * clamp(milkTemp, 0, 1) + 1);
+      ctx.fillStyle = P.shu; circle(ctx, px + 31, pTop + 50, 3.6); ctx.fill(); ctx.strokeStyle = SUMI; ctx.lineWidth = 1.2; ctx.stroke();
+      res.pitcherHandle = { x: px - 41, y: pTop + 28 };
+      // スチームの湯気としゅーっ
+      if (BA.steam > 0.05) {
+        var sk = BA.steam;
+        for (i = 0; i < 5; i++) {
+          q = (t * 1.6 + i / 5) % 1;
+          puff(ctx, px + (i - 2) * 9 + Math.sin(t * 3 + i) * 4 + q * (i - 2) * 6, pTop - foamH - 8 - q * 46, 5 + q * 9, 0.42 * sk * (1 - q), '#ffffff');
+        }
+        ctx.strokeStyle = rgba('#ffffff', 0.85 * sk); ctx.lineWidth = 1.8;
+        for (i = 0; i < 4; i++) { var ha = -2.4 + i * 0.35 + Math.sin(t * 30 + i) * 0.05, r0 = 26 + ((t * 4 + i * 0.25) % 1) * 10; line(ctx, e.wandTip.x + Math.cos(ha) * r0, pTop - 10 + Math.sin(ha) * r0 * 0.6, e.wandTip.x + Math.cos(ha) * (r0 + 8), pTop - 10 + Math.sin(ha) * (r0 + 8) * 0.6); }
+      }
+    }
+    // できあがり
+    if (done) drawCup(ctx, BW.outE.x, BW.outE.y, latte ? 1 : 1.15, latte ? 'latte' : 'espresso', 1, t);
+    return res;
+  }
+
+  // ---- ターキッシュ（ジェズヴェ＋アルコールランプ）
+  function drawCezve(ctx, t, x, y, rot, foam, roast) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // 長い柄（真鍮の軸 → 木の握り）
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 9; line(ctx, -22, -40, -66, -58);
+    ctx.strokeStyle = '#c9a227'; ctx.lineWidth = 5; line(ctx, -22, -40, -66, -58);
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 13; line(ctx, -64, -57, -118, -79);
+    ctx.strokeStyle = '#5a3218'; ctx.lineWidth = 8.5; line(ctx, -64, -57, -118, -79);
+    ctx.strokeStyle = 'rgba(255,220,170,0.4)'; ctx.lineWidth = 2; line(ctx, -70, -62, -112, -79);
+    // 胴（銅）
+    ctx.beginPath(); ctx.moveTo(-28, 0); ctx.bezierCurveTo(-33, -14, -32, -32, -20, -46); ctx.quadraticCurveTo(-24, -54, -25, -58);
+    ctx.lineTo(25, -58); ctx.lineTo(34, -63); ctx.quadraticCurveTo(26, -54, 20, -46); ctx.bezierCurveTo(32, -32, 33, -14, 28, 0); ctx.closePath();
+    var g = ctx.createLinearGradient(-32, 0, 32, 0);
+    g.addColorStop(0, '#7a3a18'); g.addColorStop(0.3, '#e0965c'); g.addColorStop(0.42, '#f8c896'); g.addColorStop(0.6, '#c0703c'); g.addColorStop(1, '#6a3012');
+    inkFill(ctx, g, 3.2);
+    // 打ち出しの模様と帯
+    ctx.fillStyle = 'rgba(255,230,200,0.35)'; for (var i = 0; i < 8; i++) { circle(ctx, -20 + (i % 4) * 12 + (i > 3 ? 6 : 0), -10 - (i > 3 ? 12 : 0), 2.2); ctx.fill(); }
+    ctx.strokeStyle = 'rgba(70,30,10,0.6)'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(-22, -44); ctx.quadraticCurveTo(0, -40, 22, -44); ctx.stroke();
+    ctx.fillStyle = 'rgba(30,10,0,0.35)'; ctx.beginPath(); ctx.ellipse(0, -1, 27, 3.5, 0, 0, PI); ctx.fill();
+    // 口の中（泡）
+    var mouthY = -58, f = clamp(foam, 0, 1.6);
+    ctx.save(); ctx.beginPath(); ctx.ellipse(0, mouthY, 24, 5, 0, 0, TAU); ctx.clip();
+    ctx.fillStyle = mix('#2a1408', '#c89a66', sm((f - 0.3) / 0.6)); ctx.fillRect(-30, mouthY - 8, 60, 16);
+    ctx.fillStyle = 'rgba(80,40,15,0.5)'; ctx.fillRect(-30, mouthY - 8, 60, 3 + (1 - Math.min(1, f)) * 4);
+    ctx.restore();
+    ctx.beginPath(); ctx.ellipse(0, mouthY, 25, 5.5, 0, 0, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 2.6; ctx.stroke();
+    // ふくらむ泡（ふちから上）
+    if (f > 0.78) {
+      var h = (f - 0.78) * 46;
+      ctx.beginPath(); ctx.moveTo(-23, mouthY); ctx.bezierCurveTo(-24, mouthY - h * 1.2, 24, mouthY - h * 1.2, 23, mouthY);
+      ctx.ellipse(0, mouthY, 23, 4.5, 0, 0, PI, false); ctx.closePath();
+      inkFill(ctx, '#d2a874', 2);
+      ctx.strokeStyle = 'rgba(120,70,30,0.6)'; ctx.lineWidth = 0.9;
+      for (i = 0; i < 7; i++) { circle(ctx, -15 + i * 5, mouthY - h * (0.2 + hash(i) * 0.6), 1 + hash(i + 2) * 1.6); ctx.stroke(); }
+    }
+    // 吹きこぼれ（外側をつたう）
+    if (f > 1.02) {
+      var k = clamp((f - 1) * 3, 0, 1);
+      ctx.fillStyle = '#b98856'; ctx.strokeStyle = SUMI; ctx.lineWidth = 1.6;
+      [[24, 1], [-24, -1], [8, 1]].forEach(function (d, j) {
+        var len = (22 + j * 12) * k + Math.sin(t * 2 + j) * 2;
+        ctx.beginPath(); ctx.moveTo(d[0] - 4 * d[1], mouthY - 1);
+        ctx.quadraticCurveTo(d[0] + 6 * d[1], mouthY + 4, d[0] + 6 * d[1] + (j === 2 ? -2 : 0), mouthY + len);
+        ctx.arc(d[0] + 3 * d[1], mouthY + len, 3.5, 0, PI);
+        ctx.quadraticCurveTo(d[0] - 2 * d[1], mouthY + 6, d[0] - 8 * d[1], mouthY);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+  function drawBrewTurk(ctx, t, s, roast) {
+    var tk = BW.turk, cx = tk.cx, i, q;
+    var foam = clamp(num(s.foam, 0), 0, 1.6), round = clamp(Math.round(num(s.round, 0)), 0, 3), done = s.step === 'done';
+    var pot = turkPot(done), hk = pot.hk;
+    drawCup(ctx, BW.out.x, BW.out.y, 1, 'turkish', done ? 1 : 0, t);
+    // ランプ
+    ctx.fillStyle = 'rgba(30,15,5,0.25)'; ctx.beginPath(); ctx.ellipse(cx + 3, 538, 40, 6, 0, 0, TAU); ctx.fill();
+    // 五徳（後ろの脚）
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 5; line(ctx, cx + 4, tk.potY + 2, cx + 6, 528);
+    ctx.strokeStyle = '#4a4a50'; ctx.lineWidth = 2.6; line(ctx, cx + 4, tk.potY + 2, cx + 6, 528);
+    // 炎
+    var fl = lerp(0.35, 1, hk), fh = 36 * fl * (1 + 0.08 * Math.sin(t * 17) + 0.05 * Math.sin(t * 29)), fx = cx + Math.sin(t * 7) * 1.5 * fl, fy = 503;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; lampGlow(ctx, cx, fy - fh * 0.5, 50 + 30 * fl, 0.55 * fl, '#ff9a3a'); ctx.restore();
+    ctx.beginPath(); ctx.moveTo(fx - 7 - 5 * fl, fy); ctx.bezierCurveTo(fx - 16 * fl, fy - fh * 0.4, fx - 4, fy - fh * 0.7, fx + Math.sin(t * 9) * 3, fy - fh);
+    ctx.bezierCurveTo(fx + 4, fy - fh * 0.7, fx + 16 * fl, fy - fh * 0.4, fx + 7 + 5 * fl, fy); ctx.closePath();
+    var fg = ctx.createLinearGradient(0, fy, 0, fy - fh); fg.addColorStop(0, '#4a7ad8'); fg.addColorStop(0.35, '#ffd060'); fg.addColorStop(1, 'rgba(255,120,40,0.4)');
+    ctx.fillStyle = fg; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(fx, fy - fh * 0.22, 3.2 * fl, fh * 0.2, 0, 0, TAU); ctx.fillStyle = 'rgba(120,170,255,0.85)'; ctx.fill();
+    // ランプ本体（真鍮）
+    ctx.beginPath(); rrect(ctx, cx - 6, 502, 12, 8, 2); inkFill(ctx, '#e8e0d0', 2);
+    ctx.beginPath(); ctx.moveTo(cx - 12, 510); ctx.lineTo(cx + 12, 510); ctx.lineTo(cx + 30, 518); ctx.lineTo(cx + 30, 532); ctx.quadraticCurveTo(cx + 30, 538, cx + 24, 538);
+    ctx.lineTo(cx - 24, 538); ctx.quadraticCurveTo(cx - 30, 538, cx - 30, 532); ctx.lineTo(cx - 30, 518); ctx.closePath();
+    var lg = ctx.createLinearGradient(cx - 30, 0, cx + 30, 0); lg.addColorStop(0, '#8c6a1a'); lg.addColorStop(0.35, '#f0d27a'); lg.addColorStop(1, '#7a5a14');
+    inkFill(ctx, lg, 2.8);
+    // 何回上げたか（ランプの胴の 3 つの印）
+    for (i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.arc(cx - 14 + i * 14, 527, 3.6, 0, TAU);
+      ctx.fillStyle = i < round ? P.shu : 'rgba(90,60,10,0.35)'; ctx.fill(); ctx.strokeStyle = SUMI; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+    // 五徳（リング＋手前の脚）
+    ctx.strokeStyle = SUMI; ctx.lineWidth = 5; line(ctx, cx - 32, tk.potY + 2, cx - 30, 528); line(ctx, cx + 32, tk.potY + 2, cx + 30, 528);
+    ctx.strokeStyle = '#4a4a50'; ctx.lineWidth = 2.6; line(ctx, cx - 32, tk.potY + 2, cx - 30, 528); line(ctx, cx + 32, tk.potY + 2, cx + 30, 528);
+    // ジェズヴェ（火の上 ↔ 持ち上げ）
+    var px = pot.x, py = pot.y, rot = pot.rot;
+    var ringBack = function () { ctx.beginPath(); ctx.ellipse(cx, tk.potY + 2, 34, 6, 0, PI, TAU); ctx.strokeStyle = SUMI; ctx.lineWidth = 4.5; ctx.stroke(); ctx.strokeStyle = '#5a5a60'; ctx.lineWidth = 2.2; ctx.stroke(); };
+    var ringFront = function () { ctx.beginPath(); ctx.ellipse(cx, tk.potY + 2, 34, 6, 0, 0, PI); ctx.strokeStyle = SUMI; ctx.lineWidth = 4.5; ctx.stroke(); ctx.strokeStyle = '#5a5a60'; ctx.lineWidth = 2.2; ctx.stroke(); };
+    ringBack();
+    drawCezve(ctx, t, px, py, rot, foam, roast);
+    if (hk > 0.2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; lampGlow(ctx, px, py - 6, 34, 0.6 * hk * (0.85 + 0.15 * Math.sin(t * 13)), '#ff7a2a'); ctx.restore(); }
+    ringFront();
+    // 泡がふつふつ・湯気
+    if (hk > 0.4 && foam > 0.3) {
+      for (i = 0; i < 3; i++) { q = (t * 1.3 + i / 3) % 1; var bp = rotP(-10 + i * 10, -60 - q * 14, rot); ctx.strokeStyle = rgba('#e8c8a0', 0.8 * (1 - q)); ctx.lineWidth = 1; circle(ctx, px + bp.x, py + bp.y, 1.5 + q * 2); ctx.stroke(); }
+    }
+    if (foam > 0.2) { var sp = rotP(0, -64, rot); steam(ctx, px + sp.x, py + sp.y, t, 34 + foam * 20, 0.2 + 0.15 * hk, 2, 14, 5); }
+    if (foam > 1.02 && hk > 0.3) { for (i = 0; i < 3; i++) { q = (t * 2 + i / 3) % 1; puff(ctx, cx - 24 + i * 24, tk.potY - 6 - q * 20, 5 + q * 6, 0.5 * (1 - q), '#f0f0f0'); } }
+    return pot;
+  }
+
+  // ---- 本体
+  // 手の置き場を先に決める（体 → 道具 → 腕 の順に描くため）。pourer の手は画面左の腕 A（体の前を横切って注ぐ）
+  function brewHands(t, s, b) {
+    var step = s.step || '', done = step === 'done', X = ST.ichi.x, H = { A: null, B: null, pourer: null };
+    var pk = BA.pour;
+    if (b === 'drip') {
+      if (!done) H.pourer = { kind: 'kettle', tip: { x: BW.drip.cx - 10 + (s.active ? Math.sin(t * 3.4) * 11 : 0), y: 350 - 14 * (1 - pk) + Math.sin(t * 1.3) * 1.2 }, ang: 0.06 + 0.5 * pk, k: pk };
+      else H.B = { h: { x: 652, y: 430 }, g: 'open', s: 1 };
+    } else if (b === 'press') {
+      var pr = BW.press;
+      if (step === 'fill' || !step) H.pourer = { kind: 'kettle', tip: { x: pr.cx - 10 + (s.active ? Math.sin(t * 3) * 5 : 0), y: 388 - 12 * (1 - pk) }, ang: 0.06 + 0.5 * pk, k: pk };
+      else if (step === 'steep') H.B = { h: { x: 636, y: ST.counterTop + 1 }, g: 'flat', s: 1 };
+      else H.B = { h: { x: pr.cx - 2, y: lerp(pr.mesh0, pr.mesh1, clamp(num(s.plunger, 0), 0, 1)) - pr.rod - 14 + BA.push * 2 }, g: 'fist', s: 1, lean: step === 'press' ? 0.012 * BA.push : 0 };
+    } else if (b === 'cold') {
+      var cd = BW.cold, pl = clamp(num(s.plunger, 0), 0, 1);
+      if (step === 'fill' || !step) H.pourer = { kind: 'pitcher', tip: { x: cd.cx - 14, y: 374 - 10 * (1 - pk) }, ang: 0.12 + 0.9 * pk, k: pk };
+      else if (step === 'press' || pl > 0.02) H.B = { h: { x: cd.cx, y: lerp(cd.bag0, cd.bag1, pl) - 36 - 44 }, g: 'fist', s: 1 };
+    } else if (b === 'espresso' || b === 'latte') {
+      if (step === 'tamp' || !step) { var tp = tamperPos(clamp(num(s.tamp, 0), 0, 1), t); H.B = { h: { x: tp.x + tp.shake - 2, y: tp.y - 30 }, g: 'fist', s: 1, lean: 0.015 * BA.push }; }
+      else if (step === 'milk' && b === 'latte') H.B = { h: { x: BW.esp.pitX - 41, y: 466 + 28 }, g: 'fist', s: 1 };
+      else if (step === 'shot') { var lv = espLever(); H.B = { h: { x: lv.x - 4, y: lv.y + 2 }, g: 'fist', s: 1 }; }
+      else H.B = { h: { x: 610, y: 452 }, g: 'open', s: 1 };
+    } else if (b === 'turkish') {
+      H.B = { h: turkPot(done).grip, g: 'fist', s: 1 };
+    }
+    if (H.pourer) {
+      var tipL = H.pourer.kind === 'pitcher' ? PITCHER_TIP : KETTLE_TIP, r = rotP(tipL.x, tipL.y, H.pourer.ang);
+      H.pourer.tipL = tipL;
+      H.A = { h: { x: H.pourer.tip.x - r.x, y: H.pourer.tip.y - r.y }, g: 'fist', s: 1 };
+      if (!H.B) H.B = { h: { x: 640, y: ST.counterTop + 1 }, g: 'flat', s: 1 };
+    }
+    return H;
+  }
+  function drawBrewScene(ctx, t, s, b) {
+    var ex = s.expression || 'normal', roast = clamp(num(s.roast, 0.65), 0, 1), step = s.step || '', i;
+    var done = step === 'done', X = ST.ichi.x, Y = ST.ichi.y;
+    var H = brewHands(t, s, b), fh = freeHand(ex, false, t);
+    var hA = H.A || { h: fh.h, g: fh.g, s: fh.s };
+    var hB = H.B || { h: { x: X + 120, y: ST.counterTop + 1 }, g: 'flat', s: 1 };
+    var p = ichiPose({ t: t, x: X, y: Y, crankAngle: 0, crankK: 0, rhythm: 0, heat: 0, expr: ex, lean: hB.lean || 0,
+      handB: hB.h, gripB: hB.g, sideB: hB.s, handA: hA.h, gripA: hA.g, sideA: hA.s, crankArm: H.A ? 'A' : 'B',
+      lookL: ex === 'focus' ? 0.18 : 0.13 });
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    drawIchiBody(ctx, p, ST.counterTop + 1);
+    [hA, hB].forEach(function (hh) { // ふきん（カウンターに置いた手の下）
+      if (hh.g !== 'flat' || hh.h.y < ST.counterTop - 10) return;
+      ctx.save(); ctx.translate(hh.h.x - 2, ST.counterTop + 4);
+      ctx.beginPath(); ctx.moveTo(-28, 2); ctx.lineTo(26, 4); ctx.lineTo(22, 11); ctx.lineTo(-24, 10); ctx.closePath(); inkFill(ctx, '#f6f2ea', 2.5);
+      ctx.strokeStyle = 'rgba(43,58,92,0.6)'; ctx.lineWidth = 1.5; line(ctx, -22, 6, 20, 7);
+      ctx.restore();
+    });
+    // 道具
+    var r = null;
+    if (b === 'drip') { r = drawBrewDrip(ctx, t, s, roast); if (done) drawKettle(ctx, 566, 494, 0, t, false); }
+    else if (b === 'press') r = drawBrewPress(ctx, t, s, roast);
+    else if (b === 'cold') r = drawBrewCold(ctx, t, s, roast);
+    else if (b === 'espresso' || b === 'latte') r = drawBrewEsp(ctx, t, s, roast, b === 'latte');
+    else r = drawBrewTurk(ctx, t, s, roast);
+    // 注ぐ道具 → 腕
+    var P0 = H.pourer;
+    if (P0) {
+      if (P0.kind === 'pitcher') drawPitcher(ctx, p.handA.x, p.handA.y, P0.ang, t);
+      else drawKettle(ctx, p.handA.x, p.handA.y, P0.ang, t, true);
+    }
+    drawIchiArm(ctx, p, 'A');
+    drawIchiArm(ctx, p, 'B');
+    if (P0 && P0.k > 0.12 && r && r.streamTo != null) {
+      var tp = rotP(P0.tipL.x, P0.tipL.y, P0.ang), sx = p.handA.x + tp.x, sy = p.handA.y + tp.y;
+      waterStream(ctx, t, sx, sy + 1, sx + 3, r.streamTo, 1.2 + 2.6 * P0.k, P0.kind === 'pitcher' ? 'rgba(190,225,245,0.95)' : null);
+    }
+    // できあがりのきらきら
+    if (done) {
+      var o = b === 'espresso' || b === 'latte' ? BW.outE : BW.out;
+      for (i = 0; i < 4; i++) { var q = (t * 0.6 + i / 4) % 1; ctx.globalAlpha = Math.sin(q * PI); drawSparkle(ctx, o.x - 36 + (i % 2) * 72 + Math.sin(t + i) * 4, o.y - 70 - q * 30 - (i > 1 ? 20 : 0), t + i, 7 + (i % 2) * 3); }
+      ctx.globalAlpha = 1;
+    }
+    ichiMarks(ctx, p, ex, t);
+    ctx.restore();
+    return p;
+  }
+
+  function drawBrew(ctx, t, s) {
+    s = s || {};
+    t = Math.max(0, num(t, 0));
+    var b = brewKind(s.brew);
+    var dark = s.dark != null ? clamp(num(s.dark, 0), 0, 1) : lastDark;
+    stepBrewAnim(t, s, b);
+    ctx.save();
+    try {
+      withDark(ctx, t, dark, 360, 40, 540, 520, function (c) { c.save(); try { drawBrewScene(c, t, s, b); } finally { c.restore(); } });
+      // 停電中もアルコールランプの火は明るい
+      if (b === 'turkish' && dark > 0.01 && s.step !== 'done') {
+        var pot = turkPot(false), fl = lerp(0.35, 1, pot.hk);
+        ctx.globalCompositeOperation = 'lighter';
+        lampGlow(ctx, BW.turk.cx, 486, 120 * fl, 0.9 * dark * fl * (0.9 + 0.1 * Math.sin(t * 13)), '#ff9a3a');
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    } catch (err) {
+      if (typeof console !== 'undefined' && console.warn) console.warn('MiruArt.drawBrew', err);
+    }
     ctx.restore();
   }
 
@@ -2928,7 +3888,7 @@
   // ================================================================ 公開
   var CUSTOMER_KINDS_SAFE = (typeof CUSTOMER_KINDS !== 'undefined') ? CUSTOMER_KINDS : [];
   var MiruArt = {
-    version: '1.0',
+    version: '2.0',
     PALETTE: P,
     FONT_BRUSH: FONT_BRUSH, FONT_SANS: FONT_SANS,
     CUSTOMER_KINDS: CUSTOMER_KINDS_SAFE,
@@ -2937,6 +3897,8 @@
     drawBackground: drawBackground,
     setBackgroundRate: setBackgroundRate,   // 背景を描き直す回数/秒（0 = 毎フレーム）。既定 30
     drawStation: drawStation,
+    drawBrew: drawBrew,                     // v2: 「淹れる」フェーズの作業台
+    brewGeometry: brewGeometry,
     drawCustomer: typeof drawCustomer === 'function' ? drawCustomer : function () {},
     drawBean: drawBean, drawStone: drawStone, drawCup: drawCup, drawAroma: drawAroma, drawSparkle: drawSparkle,
     drawTitle: typeof drawTitle === 'function' ? drawTitle : function () {},

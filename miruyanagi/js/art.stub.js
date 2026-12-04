@@ -88,6 +88,75 @@
     ctx.restore();
   }
 
+
+  // ---- v2: 淹れる工程（仮）。状態が読めるよう、水位・泡・プランジャーなどを四角と丸で描く ----
+  var BG = {
+    drip: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } },
+    press: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } },
+    cold: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } },
+    espresso: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } },
+    latte: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } },
+    turkish: { focus: { x: 660, y: 400, r: 110 }, out: { x: 660, y: 520 } }
+  };
+  function brewGeometry(brew) {
+    var g = BG[brew] || BG.drip;
+    return { focus: { x: g.focus.x, y: g.focus.y, r: g.focus.r }, out: { x: g.out.x, y: g.out.y }, levels: { target: { x: 760, y0: 330, y1: 500 } } };
+  }
+  function vbar(ctx, x, y, w, h, f, col) {   // 縦の水位計（下が 0）
+    ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = col; var hh = h * Math.max(0, Math.min(1.3, f)); ctx.fillRect(x, y + h - hh, w, hh);
+    ctx.strokeStyle = P.ink; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+  }
+  function drawBrew(ctx, t, s) {
+    var ty = s.brew, k, i;
+    ctx.save();
+    // 一柳
+    ctx.fillStyle = '#365c8a'; rr(ctx, 520, 300, 190, 320, 30); ctx.fill();
+    ctx.fillStyle = P.skin; ctx.beginPath(); ctx.arc(500, 180, 48, 0, TAU); ctx.fill();
+    ctx.fillStyle = P.ink; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(FACE[s.expression] || FACE.normal, 500, 188);
+    ctx.fillStyle = P.ink; ctx.fillRect(458, 130, 84, 16);
+    // 台
+    ctx.fillStyle = P.wood; rr(ctx, 560, 520, 300, 30, 8); ctx.fill();
+    ctx.fillStyle = P.ink; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(ty + ' / ' + s.step + (s.active ? ' *' : ''), 575, 575);
+    var cx = 700, base = 515;
+    if (ty === 'drip') {
+      // ケトル（傾く）
+      ctx.save(); ctx.translate(590, 300); ctx.rotate(-0.5 * (s.kettleTilt || 0)); ctx.fillStyle = '#9a9aa4'; rr(ctx, -40, -30, 80, 60, 10); ctx.fill();
+      ctx.fillStyle = '#7a7a84'; ctx.fillRect(36, -10, 34, 10); ctx.restore();
+      if (s.kettleTilt > 0.1) { ctx.strokeStyle = 'rgba(90,150,220,0.8)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(660, 330); ctx.lineTo(680, 400); ctx.stroke(); }
+      // ドリッパー + 湯面 + 粉
+      ctx.fillStyle = '#d8c8a8'; ctx.beginPath(); ctx.moveTo(620, 380); ctx.lineTo(740, 380); ctx.lineTo(700, 450); ctx.lineTo(660, 450); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = s.over ? 'rgba(220,90,60,0.8)' : 'rgba(110,70,40,0.85)'; var bh = 64 * (s.bed || 0); ctx.fillRect(650 - (s.bloom || 0) * 6, 448 - bh, 60 + (s.bloom || 0) * 12, bh);
+      ctx.fillStyle = '#b89a6a'; ctx.beginPath(); ctx.arc(680, 448 - 4, 14 + (s.bloom || 0) * 10, Math.PI, TAU); ctx.fill();
+      vbar(ctx, 650, 452, 60, 62, s.server || 0, '#4a2a18');
+      ctx.strokeStyle = P.red; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(644, 452); ctx.lineTo(716, 452); ctx.stroke();
+    } else if (ty === 'press' || ty === 'cold') {
+      var col = 'rgb(' + Math.round(150 - 90 * (s.steep || 0)) + ',' + Math.round(110 - 70 * (s.steep || 0)) + ',' + Math.round(70 - 30 * (s.steep || 0)) + ')';
+      vbar(ctx, 640, 340, 90, 170, (s.water || 0) / 1.25 * 1.0, ty === 'cold' ? 'rgba(120,80,50,0.9)' : col);
+      ctx.strokeStyle = P.red; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(634, 340 + 170 * (1 - 1 / 1.25)); ctx.lineTo(736, 340 + 170 * (1 - 1 / 1.25)); ctx.stroke();
+      var py = ty === 'press' ? 300 + (s.plunger || 0) * 120 : 480 - (s.plunger || 0) * 150;
+      ctx.fillStyle = '#9a9aa4'; ctx.fillRect(680, py - 70, 10, 70); ctx.fillRect(650, py, 70, 10);
+      if (s.splash) { ctx.fillStyle = col; for (i = 0; i < 6; i++) { ctx.beginPath(); ctx.arc(640 + i * 20, 320 - (i % 3) * 14, 6, 0, TAU); ctx.fill(); } }
+    } else if (ty === 'espresso' || ty === 'latte') {
+      ctx.fillStyle = '#9a9aa4'; rr(ctx, 620, 330, 110, 70, 10); ctx.fill();                   // マシン
+      var ty0 = 300 + (s.tamp || 0) * 40; ctx.fillStyle = '#5a5a64'; ctx.fillRect(668, ty0 - 60, 14, 60); ctx.fillRect(650, ty0, 50, 12);   // タンパー
+      if (s.flowing) { ctx.strokeStyle = '#4a2a18'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(675, 400); ctx.lineTo(675, 470); ctx.stroke(); }
+      vbar(ctx, 650, 460, 50, 52, (s.shot || 0) / 1.3 * 1.3, '#3a1a0c');
+      if (ty === 'latte') {
+        var mh = 90, mt = s.milkTemp || 0; ctx.fillStyle = '#fff'; rr(ctx, 770, 400, 60, mh, 8); ctx.fill();
+        ctx.fillStyle = 'rgba(255,200,170,' + (0.3 + 0.7 * mt) + ')'; ctx.fillRect(774, 490 - (mh - 8) * (0.2 + 0.8 * mt), 52, (mh - 8) * (0.2 + 0.8 * mt));
+        if (s.steaming) { ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 4; for (i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(785 + i * 16, 395); ctx.lineTo(785 + i * 16 + Math.sin(t * 8 + i) * 6, 360); ctx.stroke(); } }
+      }
+    } else if (ty === 'turkish') {
+      ctx.fillStyle = '#c8862a'; ctx.beginPath(); ctx.moveTo(640, 440); ctx.lineTo(720, 440); ctx.lineTo(704, 380); ctx.lineTo(656, 380); ctx.closePath(); ctx.fill();   // イブリク
+      var fh = 60 * (s.foam || 0); ctx.fillStyle = (s.foam || 0) > 1 ? '#e05a3a' : '#e8d4a8'; ctx.fillRect(654, 380 - fh, 52, fh);
+      ctx.fillStyle = s.heating ? '#e8601c' : '#555'; ctx.fillRect(630, 450, 100, 14);
+      for (k = 0; k < 3; k++) { ctx.fillStyle = k < (s.round || 0) ? P.gold : 'rgba(255,255,255,0.4)'; ctx.beginPath(); ctx.arc(640 + k * 30, 500, 8, 0, TAU); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+
   function drawCustomer(ctx, t, c) {
     var sc = c.scale || 1, bob = c.state === 'enter' || c.state === 'leave' ? Math.abs(Math.sin(t * 9)) * 6 : 0;
     ctx.save(); ctx.translate(c.x, c.y - bob * sc); ctx.scale(sc, sc);
@@ -145,6 +214,6 @@
   root.MiruArt = {
     isStub: true, PALETTE: P, CUSTOMER_KINDS: KINDS, init: function () {}, stationGeometry: geom,
     drawBackground: drawBackground, drawStation: drawStation, drawCustomer: drawCustomer, drawBean: drawBean,
-    drawStone: drawStone, drawCup: drawCup, drawAroma: drawAroma, drawSparkle: drawSparkle, drawTitle: drawTitle, drawEnding: drawEnding
+    drawBrew: drawBrew, brewGeometry: brewGeometry, drawStone: drawStone, drawCup: drawCup, drawAroma: drawAroma, drawSparkle: drawSparkle, drawTitle: drawTitle, drawEnding: drawEnding
   };
 })(window);

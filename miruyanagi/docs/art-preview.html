@@ -17,7 +17,7 @@
 <body>
 <nav>
   表示: <a href="?s=all">全部</a><a href="?s=scene">店内</a><a href="?s=crank">ハンドル 8 方向</a><a href="?s=expr">表情</a><a href="?s=station">作業台の状態</a>
-  <a href="?s=bg">時間帯・停電</a><a href="?s=cust">客</a><a href="?s=items">豆・石・カップ</a><a href="?s=title">タイトル</a><a href="?s=ending">エンディング</a><a href="?s=anim">動き（アニメ）</a>
+  <a href="?s=bg">時間帯・停電</a><a href="?s=cust">客</a><a href="?s=items">豆・石・カップ</a><a href="?s=title">タイトル</a><a href="?s=ending">エンディング</a><a href="?s=anim">動き（アニメ）</a><a href="?s=brew">淹れる（v2）</a><a href="?s=brewanim">淹れる（アニメ）</a>
 </nav>
 <div id="out"></div>
 <script src="../js/art.js"></script>
@@ -147,6 +147,98 @@
     });
     fig(r8, 300, 180, 'drawAroma 0.3 / 1', function (x) { x.fillStyle = '#6a4428'; x.fillRect(0, 0, 300, 180); A.drawAroma(x, 80, 170, T, 0.3); A.drawAroma(x, 210, 170, T, 1); });
     fig(r8, 300, 180, 'drawSparkle', function (x) { x.fillStyle = '#3a2a1a'; x.fillRect(0, 0, 300, 180); for (var i = 0; i < 6; i++) A.drawSparkle(x, 30 + i * 48, 90, T + i * 0.3, 6 + i * 3); });
+  }
+  if (show('brew')) {
+    var BC = [
+      ['drip', [
+        ['蒸らし 注ぐ', { step: 'bloom', active: true, kettleTilt: 0.6, bed: 0.25, bloom: 0.1, server: 0, expression: 'focus' }],
+        ['蒸らし 待つ', { step: 'bloom', active: false, kettleTilt: 0, bed: 0, bloom: 0.9, server: 0.03 }],
+        ['本注ぎ 湯面 0.5', { step: 'pour', active: true, kettleTilt: 1, bed: 0.5, bloom: 1, server: 0.4, expression: 'focus' }],
+        ['あふれそう over', { step: 'pour', active: true, kettleTilt: 1, bed: 1, bloom: 1, server: 0.6, over: true, expression: 'sweat' }],
+        ['止めた 湯面 0.2', { step: 'pour', active: false, kettleTilt: 0, bed: 0.2, bloom: 1, server: 0.95 }],
+        ['done', { step: 'done', server: 1, bloom: 1, expression: 'happy' }]
+      ]],
+      ['press', [
+        ['湯を注ぐ', { step: 'fill', active: true, water: 0.6, steep: 0.05, plunger: 0, expression: 'focus' }],
+        ['浸漬 0.5', { step: 'steep', water: 1, steep: 0.5, plunger: 0 }],
+        ['押す 0.5', { step: 'press', active: true, water: 1, steep: 1, plunger: 0.5, expression: 'focus' }],
+        ['ブシャッ splash', { step: 'press', active: true, water: 1, steep: 1, plunger: 0.7, splash: true, expression: 'surprised' }],
+        ['done', { step: 'done', water: 1, steep: 1, plunger: 1, expression: 'proud' }]
+      ]],
+      ['cold', [
+        ['水を注ぐ', { step: 'fill', active: true, water: 0.7, steep: 0, plunger: 0, expression: 'focus' }],
+        ['浸漬 0.6', { step: 'steep', water: 1, steep: 0.6, plunger: 0, expression: 'sleepy' }],
+        ['引き上げ 0.5', { step: 'press', active: true, water: 1, steep: 1, plunger: 0.5, expression: 'focus' }],
+        ['引き上げ 1', { step: 'press', active: false, water: 1, steep: 1, plunger: 1 }],
+        ['splash', { step: 'press', active: true, water: 1, steep: 1, plunger: 0.8, splash: true, expression: 'surprised' }],
+        ['done', { step: 'done', water: 1, steep: 1, plunger: 1, expression: 'happy' }]
+      ]],
+      ['espresso', [
+        ['タンプ 0', { step: 'tamp', tamp: 0 }],
+        ['タンプ 0.7 押している', { step: 'tamp', active: true, tamp: 0.7, expression: 'focus' }],
+        ['抽出 0.6', { step: 'shot', flowing: true, shot: 0.6, tamp: 1, expression: 'focus' }],
+        ['止めた 1.0', { step: 'shot', flowing: false, active: true, shot: 1, tamp: 1 }],
+        ['出しすぎ 1.35', { step: 'shot', flowing: true, shot: 1.35, tamp: 1, expression: 'sweat' }],
+        ['done', { step: 'done', shot: 1, tamp: 1, expression: 'proud' }]
+      ]],
+      ['latte', [
+        ['抽出 0.9', { step: 'shot', flowing: true, shot: 0.9, tamp: 1 }],
+        ['ミルク 冷たい', { step: 'milk', shot: 1, milkTemp: 0.1, milkFoam: 0.2 }],
+        ['スチーム中 0.6', { step: 'milk', active: true, steaming: true, shot: 1, milkTemp: 0.6, milkFoam: 0.7, expression: 'focus' }],
+        ['熱すぎ 1.0', { step: 'milk', active: true, steaming: true, shot: 1, milkTemp: 1, milkFoam: 1.2, expression: 'sweat' }],
+        ['done', { step: 'done', shot: 1, milkTemp: 0.8, milkFoam: 1, expression: 'happy' }]
+      ]],
+      ['turkish', [
+        ['加熱 泡 0.4', { step: 'heat', heating: true, active: true, foam: 0.4, round: 0, expression: 'focus' }],
+        ['泡 0.95', { step: 'heat', heating: true, active: true, foam: 0.95, round: 1, expression: 'focus' }],
+        ['上げた', { step: 'heat', heating: false, foam: 0.7, round: 2 }],
+        ['吹きこぼれ 1.3', { step: 'heat', heating: true, active: true, foam: 1.3, round: 2, expression: 'surprised' }],
+        ['done', { step: 'done', heating: false, foam: 0.6, round: 3, expression: 'happy' }]
+      ]]
+    ];
+    BC.forEach(function (bc) {
+      var rb = section('淹れる: ' + bc[0]);
+      bc[1].forEach(function (c) {
+        var o = { brew: bc[0] }; for (var k in c[1]) o[k] = c[1][k];
+        crop(rb, c[0], 380, 150, 520, 400, +(q.bw || 300), function (x) { A.drawBackground(x, T, BG); A.drawBrew(x, T, o); });
+      });
+    });
+    var rz = section('淹れる: 場面全体・停電・当たり判定');
+    fig(rz, 1280, 720, 'drip 本注ぎ + 客（UI の帯: 左 x<400 / 右 x≥890 を水色線で）', function (x) {
+      A.drawBackground(x, T, BG);
+      A.drawCustomer(x, T, { x: 190, y: 700, scale: 0.95, kind: 'granny', mood: 0.8, state: 'wait' });
+      A.drawBrew(x, T, { brew: 'drip', step: 'pour', active: true, kettleTilt: 0.9, bed: 0.55, bloom: 1, server: 0.5 });
+      x.strokeStyle = 'cyan'; x.lineWidth = 1; x.beginPath(); x.moveTo(400, 0); x.lineTo(400, 720); x.moveTo(890, 0); x.lineTo(890, 720); x.stroke();
+    });
+    fig(rz, 640, 360, '停電 dark 0.8（latte スチーム）', function (x) { x.scale(0.5, 0.5); A.drawBackground(x, T, { dayPhase: 0.9, day: 6, dark: 0.8 }); A.drawCustomer(x, T, { x: 190, y: 700, scale: 0.95, kind: 'chochin', mood: 0.6, state: 'wait' }); A.drawBrew(x, T, { brew: 'latte', step: 'milk', steaming: true, active: true, shot: 1, milkTemp: 0.5, milkFoam: 0.6, dark: 0.8 }); });
+    fig(rz, 640, 360, '停電 dark 0.8（turkish 加熱）', function (x) { x.scale(0.5, 0.5); A.drawBackground(x, T, { dayPhase: 0.9, day: 6, dark: 0.8 }); A.drawBrew(x, T, { brew: 'turkish', step: 'heat', heating: true, foam: 0.8, round: 1, dark: 0.8 }); });
+    ['drip', 'press', 'cold', 'espresso', 'latte', 'turkish'].forEach(function (b) {
+      fig(rz, 420, 236, 'brewGeometry(' + b + ')  赤=focus 緑=out 金=target', function (x) {
+        x.scale(420 / 1280, 420 / 1280);
+        A.drawBackground(x, T, BG); A.drawBrew(x, T, { brew: b, step: b === 'espresso' || b === 'latte' ? 'shot' : b === 'turkish' ? 'heat' : b === 'drip' ? 'pour' : 'steep', water: 1, server: 0.5, bed: 0.4, shot: 0.5, foam: 0.6, heating: true, steep: 0.5 });
+        var g = A.brewGeometry(b); x.lineWidth = 4;
+        x.strokeStyle = 'red'; x.beginPath(); x.arc(g.focus.x, g.focus.y, g.focus.r, 0, Math.PI * 2); x.stroke();
+        x.fillStyle = 'lime'; x.beginPath(); x.arc(g.out.x, g.out.y, 8, 0, Math.PI * 2); x.fill();
+        var tg = g.levels.target; x.strokeStyle = 'gold'; x.beginPath(); x.moveTo(tg.x, tg.y0); x.lineTo(tg.x, tg.y1); x.stroke(); x.beginPath(); x.arc(tg.x, tg.y1, 6, 0, Math.PI * 2); x.stroke();
+      });
+    });
+    fig(rz, 420, 236, '壊れた入力（brew 不明・NaN・null）', function (x) { x.scale(420 / 1280, 420 / 1280); A.drawBackground(x, T, BG); A.drawBrew(x, T, { brew: 'foo', bed: NaN, server: 'x', kettleTilt: null, step: 42 }); A.drawBrew(x, T, null); });
+  }
+  if (sec === 'brewanim') {
+    var rba = section('淹れる（実時間。6 種を 6 秒ずつ）');
+    var cb = document.createElement('canvas'); cb.width = 1280; cb.height = 720; cb.style.width = '960px'; rba.appendChild(cb);
+    var xb = cb.getContext('2d'), tb0 = performance.now(), BL = ['drip', 'press', 'cold', 'espresso', 'latte', 'turkish'];
+    (function loopB() {
+      var t = (performance.now() - tb0) / 1000, b = BL[Math.floor(t / 6) % 6], u = (t % 6) / 6, o = { brew: b, expression: 'normal' };
+      if (b === 'drip') { o.step = u < 0.3 ? 'bloom' : u < 0.9 ? 'pour' : 'done'; o.active = (u < 0.12) || (u > 0.3 && u < 0.85 && Math.sin(t * 2) > -0.3); o.kettleTilt = o.active ? 1 : 0; o.bloom = Math.min(1, u * 4); o.bed = o.active ? 0.6 : 0.1; o.server = Math.max(0, (u - 0.3) * 1.6); }
+      else if (b === 'press' || b === 'cold') { o.step = u < 0.3 ? 'fill' : u < 0.6 ? 'steep' : u < 0.9 ? 'press' : 'done'; o.active = o.step === 'fill' || o.step === 'press'; o.water = Math.min(1, u / 0.3); o.steep = Math.min(1, Math.max(0, (u - 0.3) / 0.3)); o.plunger = Math.min(1, Math.max(0, (u - 0.6) / 0.3)); }
+      else if (b === 'espresso' || b === 'latte') { o.step = u < 0.3 ? 'tamp' : u < 0.6 ? 'shot' : (b === 'latte' && u < 0.9) ? 'milk' : 'done'; o.active = o.step === 'tamp' || o.step === 'milk'; o.tamp = Math.min(1, u / 0.3); o.shot = Math.min(1, Math.max(0, (u - 0.3) / 0.3)); o.flowing = o.step === 'shot' && o.shot < 1; o.steaming = o.step === 'milk'; o.milkTemp = Math.max(0, (u - 0.6) / 0.3); o.milkFoam = o.milkTemp; }
+      else { o.step = u < 0.9 ? 'heat' : 'done'; var ph = (u * 3) % 1; o.heating = ph < 0.7; o.foam = o.heating ? ph / 0.7 : 0.9 - (ph - 0.7); o.round = Math.floor(u * 3); }
+      A.drawBackground(xb, t, { dayPhase: 0.4, day: 3, dark: 0 });
+      A.drawCustomer(xb, t, { x: 190, y: 700, scale: 0.95, kind: 'detective', mood: 0.7, state: 'wait' });
+      A.drawBrew(xb, t, o);
+      requestAnimationFrame(loopB);
+    })();
   }
   if (show('title')) { var r9 = section('タイトル'); fig(r9, 1280, 720, 'drawTitle', function (x) { A.drawTitle(x, T); }); }
   if (show('ending')) { var r10 = section('エンディング'); fig(r10, 1280, 720, 'drawEnding', function (x) { A.drawEnding(x, T); }); }
