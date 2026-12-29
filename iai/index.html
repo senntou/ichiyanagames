@@ -304,6 +304,7 @@ function damage(boss) {
 }
 function finish() {
   G.left = 0; G.end = 0.01; play('lose');
+  G.gate0 = gate();
   G.record = G.score > save.best; save.best = Math.max(save.best, G.score); save.wave = Math.max(save.wave, G.wave); store();
 }
 
@@ -311,7 +312,7 @@ function finish() {
 function step(dt) {
   if (G.end) { G.end += dt; return; }
   G.t += dt; G.lock = Math.max(0, G.lock - dt);
-  if (!G.wave) nextWave();
+  if (!G.type) nextWave();
   if (G.rest > 0) { G.rest -= dt; return; }
   G.left -= dt; if (G.left <= 0) { finish(); return; }
   for (const o of G.archers) { o.down = Math.max(0, o.down - dt); o.draw = Math.max(0, o.draw - dt); }
@@ -562,6 +563,13 @@ function hud() {
   }
   if (h && !G.end) text(h, CX, H * 0.665, 29, SHU, 'center', PAPER);
 }
+let subY = 0; // 「一の陣から」の位置（出ていなければ 0）
+function startButtons(y, label) {
+  const n = gate(); subY = 0;
+  button(n > 1 ? `${kan(n)}の陣から` : label, y);
+  if (n > 1) { subY = y + 62; c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.roundRect(W / 2 - 80, subY - 22, 160, 44, 22); c.fill(); c.stroke(); text('一の陣から', W / 2, subY, 17, INK); }
+}
+const onSub = p => subY > 0 && Math.abs(p.x - W / 2) < 90 && Math.abs(p.y - subY) < 27;
 function button(s, y) { c.fillStyle = SHU; c.beginPath(); c.roundRect(W / 2 - 105, y - 30, 210, 60, 30); c.fill(); text(s, W / 2, y, 25, PAPER); }
 function title() {
   veil(0.28); const y = H * 0.16, x = W / 2;
@@ -574,21 +582,22 @@ function title() {
     const k = clamp(((clock * 0.8) % 1) * 1.7, 0, 1); c.rotate(a + Math.PI / 2); c.strokeStyle = SHU; c.lineWidth = 8; c.lineCap = 'round'; c.beginPath(); c.moveTo(-72, 0); c.lineTo(-72 + 144 * k, 0); c.stroke(); c.restore();
   }
   text('刀とも矢とも、十字に斬る', x, by + 64, 22, INK);
-  button('はじめる', H * 0.6);
-  if (save.best) text(`最高 ${save.best} 点 ・ ${kan(save.wave)}の陣`, x, H * 0.6 + 52, 19, INK, 'center', PAPER);
+  startButtons(H * 0.6, 'はじめる');
+  if (save.best) text(`最高 ${save.best} 点 ・ ${kan(save.wave)}の陣`, x, H * 0.6 + (subY ? 108 : 52), 19, INK, 'center', PAPER);
 }
 const RANKS = [[1, '素振りから'], [4, '門下生'], [7, '免許皆伝'], [11, '剣豪'], [16, '剣聖'], [22, '天下無双'], [30, '一柳流 開祖']];
 function over() {
   veil(0.62); const x = W / 2, y = H * 0.44, i = RANKS.filter(r => G.wave >= r[0]).length, nx = RANKS[i];
-  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.roundRect(x - 185, y - 205, 370, 410, 16); c.fill(); c.stroke();
+  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.roundRect(x - 185, y - 205, 370, gate() > 1 ? 462 : 410, 16); c.fill(); c.stroke();
   text(`${kan(G.wave)}の陣 「${WAVES[G.type].name}」で力尽きた`, x, y - 170, 20, '#5a4f43');
   text(`${G.score} 点`, x, y - 114, 56, INK);
   text(G.record ? '新記録！' : `最高 ${save.best} 点 ・ ${kan(save.wave)}の陣`, x, y - 68, 19, G.record ? SHU : '#5a4f43');
   text(RANKS[i - 1][1], x, y - 18, 40, SHU, 'center', null, BRUSH);
-  if (nx) text(`${kan(nx[0])}の陣まで行けば「${nx[1]}」`, x, y + 20, 16, '#5a4f43');
+  const from = gate(), opened = from > G.gate0;
+  if (opened) text(`強敵を越えた！ 次は${kan(from)}の陣から`, x, y + 20, 17, AI); else if (nx) text(`${kan(nx[0])}の陣まで行けば「${nx[1]}」`, x, y + 20, 16, '#5a4f43');
   text(`最速の一太刀 ${G.bestReact ? G.bestReact.toFixed(2) + ' 秒' : 'なし'}`, x, y + 58, 18, INK);
   text(`まとめ斬り 最大 ${G.bestMob} 人 ・ ${G.maxCombo} 連`, x, y + 86, 18, INK);
-  button('もう一度', y + 152);
+  startButtons(y + 152, 'もう一度');
 }
 
 // ---------- 入力 ----------
@@ -600,11 +609,15 @@ function trySlash(min) {
   if (G.lock > 0) return; // 斬れるようになった時点でまだ振っていれば斬る
   fired = true; slash(p.x, p.y, q.x, q.y);
 }
-function start() { newGame(); screen = 'play'; paused = false; sync(); }
+// 出発点: 強敵（5 の倍数の陣）を越えていれば、その次の陣から始められる
+const gate = () => Math.max(1, Math.floor((save.wave - 1) / 5) * 5 + 1);
+// 途中から始めるときに最初から持っている点。test/sim.mjs の「ふつう」の人がそこに着いた時の点に合わせた
+const skipScore = n => 90 * (n - 1) ** 2 + 250 * (n - 1);
+function start(from) { newGame(); G.wave = (from || 1) - 1; G.score = skipScore(from || 1); screen = 'play'; paused = false; sync(); }
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); unlock(); if (pid !== null || e.button > 0) return;
   if (paused) { paused = false; return; }
-  if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) { start(); return; }
+  if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) { start(onSub(at(e)) ? 1 : gate()); return; }
   pid = e.pointerId; try { cv.setPointerCapture(pid); } catch (x) { /* なくても遊べる */ }
   trail = [at(e)]; fired = false;
 });
@@ -623,7 +636,7 @@ cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('#tools')) return;
-  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { unlock(); if (paused) paused = false; else if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) start(); }
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { unlock(); if (paused) paused = false; else if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) start(gate()); }
   else if (e.code === 'KeyP' || e.code === 'Escape') { if (screen === 'play') paused = !paused; }
 });
 const rest = () => { if (screen === 'play' && !G.end) { paused = true; pid = null; trail = []; } };
@@ -656,7 +669,7 @@ function frame(now) {
   render(); requestAnimationFrame(frame);
 }
 resize(); newGame(); sync();
-window.IaiGame = { CFG, get G() { return G; }, get screen() { return screen; }, view: () => ({ W, H, SC, CX }), duelAt, wave(n, type) { G.wave = n - 1; G.arrows = []; G.duel = G.mob = null; G.lock = 0; nextWave(type); G.rest = 0.01; }, teach(v) { save.taught = v; }, start, step, animate, slash, crossErr, manual(v) { auto = !v; }, wake() { paused = false; } }; // test/ とコンソール用
+window.IaiGame = { CFG, get G() { return G; }, get screen() { return screen; }, view: () => ({ W, H, SC, CX }), duelAt, wave(n, type) { G.wave = n - 1; G.arrows = []; G.duel = G.mob = null; G.lock = 0; nextWave(type); G.rest = 0.01; }, teach(v) { save.taught = v; }, record(n) { save.wave = n; }, gate, start, step, animate, slash, crossErr, manual(v) { auto = !v; }, wake() { paused = false; } }; // test/ とコンソール用
 requestAnimationFrame(frame);
 })();
 </script>

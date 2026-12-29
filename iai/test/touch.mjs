@@ -39,5 +39,15 @@ ok('次の陣へ進む', await get(() => IaiGame.G.wave === 6)); await shot('14_
 await get(() => { IaiGame.G.rest = 0; IaiGame.G.left = .1; IaiGame.manual(false); }); await page.waitForFunction(() => IaiGame.screen === 'over', null, { timeout: 15000 }); await page.waitForTimeout(900);
 ok('結果画面', await get(() => IaiGame.screen === 'over')); await shot('15_over');
 await T('touchStart', [195, 500]); await T('touchEnd'); ok('もう一度', await page.evaluate(() => IaiGame.screen === 'play'));
+// 途中の陣から: 着いた陣 → 出発点
+ok('出発点', await get(() => [5, 6, 9, 10, 11, 23].map(n => (IaiGame.record(n), IaiGame.gate())).join() === '1,6,6,6,11,21'));
+for (const [n, y, want] of [['大きい札は六の陣から', 0, 6], ['小さい札は一の陣から', 62, 1]]) {
+  await get(() => { IaiGame.record(9); IaiGame.manual(true); IaiGame.start(6); IaiGame.step(.01); IaiGame.G.rest = 0; IaiGame.G.left = .05; IaiGame.manual(false); });
+  await page.waitForFunction(() => IaiGame.screen === 'over', null, { timeout: 15000 }); await page.waitForTimeout(900); if (!y) await shot('17_over_gate');
+  const p = await page.evaluate(y => { const v = IaiGame.view(); return [v.CX * v.SC, (v.H * .44 + 152 + y) * v.SC]; }, y);
+  await T('touchStart', p); await T('touchEnd'); await page.waitForTimeout(300); ok(n, await page.evaluate(w => IaiGame.G.wave === w && (w === 1 || IaiGame.G.score === 3500), want));
+}
+await get(() => localStorage.setItem('iai.save2', JSON.stringify({ best: 4200, wave: 9, taught: true }))); await page.reload(); await page.waitForTimeout(800); await shot('18_title_gate');
+ok('前の記録（九の陣）で六の陣から始められる', await get(() => IaiGame.gate() === 6));
 await page.setViewportSize({ width: 1280, height: 720 }); await page.waitForTimeout(1500); await shot('16_wide');
 console.log('エラー', errors.length, errors); await b.close(); if (errors.length) process.exit(1);
