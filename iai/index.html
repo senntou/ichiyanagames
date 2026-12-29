@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f2ead8">
+<title>居合やなぎ 六十秒</title>
+<meta name="description" content="待って、見抜いて、一太刀。相手の刀や矢と十字に斬る、60 秒の居合ゲーム。">
+<link rel="icon" href="../issen/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../issen/apple-touch-icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Yuji+Boku&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #f2ead8; color: #1c1712;
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #tools { position: fixed; z-index: 3; display: flex; gap: 8px;
+    bottom: max(12px, env(safe-area-inset-bottom)); right: max(12px, env(safe-area-inset-right)); }
+  #tools > * { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 10px; border: 2px solid #1c1712;
+    background: #fbf7ee; color: #1c1712; font-family: inherit; font-weight: 700; font-size: 14px; line-height: 40px;
+    text-align: center; text-decoration: none; cursor: pointer; touch-action: manipulation; }
+  #tools > :focus-visible { outline: 3px solid #c0392b; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="居合やなぎ。相手の刀や矢と十字に交わる向きへスワイプして斬ります。"></canvas>
+<div id="tools">
+  <a id="home" href="../">一覧へ</a>
+  <button id="mute" type="button">音 ON</button>
+</div>
+<script>
+(function () {
+'use strict';
+// 長さは「画面の幅がおよそ 420」の単位、時間は秒、角度はラジアン（画面の右が 0、下が +）。
+const CFG = {
+  TIME: 60, LIVES: 3,
+  SWIPE_LEN: 95,         // この長さをなぞった瞬間に斬る（指を離すのを待たない）
+  SWIPE_MIN: 38,         // 短くても、指を離したときこれ以上なら斬る
+  SWIPE_WINDOW: 0.22,    // 何秒以内の動きを 1 回のスワイプとみなすか
+  SLASH_HALF: 230,       // 斬った線の長さの半分
+  TOL: 30,               // 十字からのずれの許容（度）
+  FINE: 11,              // 会心になるずれ（度）
+  MISS_LOCK: 0.45,       // 空振り・弾かれたあと斬れない時間
+  HIT_LOCK: 0.08,
+  ARROW_R: 44, DUEL_R: 88, MOB_R: 30, // 線からどれだけ離れていても当たるか
+  ARROW_T0: 1.65, ARROW_T1: 1.05,     // 矢が届くまでの時間（最初→最後）
+  DUEL_W0: 1.15, DUEL_W1: 0.72,       // 赤く光ってから斬られるまで（最初→最後）
+  MOB_T0: 1.9, MOB_T1: 1.35,          // 雑兵が一列に並ぶまで
+  MOB_LATE: 0.75,                     // 並んでから襲ってくるまで
+  P1: 11, P2: 27, P3: 42,             // 剣客 / 雑兵 / 全部まぜる、が始まる時刻
+};
+const INK = '#1c1712', PAPER = '#fbf7ee', BG = '#f2ead8', SHU = '#c0392b', GOLD = '#d9a21b', AI = '#2b4a8a';
+const TAU = Math.PI * 2, RAD = Math.PI / 180;
+const FACE = '"Dela Gothic One", "Hiragino Sans", "Noto Sans JP", sans-serif';
+const BRUSH = '"Yuji Boku", "Hiragino Mincho ProN", "Noto Serif JP", serif';
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, k) => a + (b - a) * k;
+const rand = (a, b) => a + Math.random() * (b - a);
+// 向きだけの角度差（線なので 180 度回しても同じ）。0〜90 度
+const lineDiff = (a, b) => { let d = (a - b) % Math.PI; if (d < 0) d += Math.PI; return Math.min(d, Math.PI - d) / RAD; };
+const crossErr = (slash, target) => Math.abs(90 - lineDiff(slash, target)); // 十字からのずれ（度）
+
+// ---------- 音（すべて合成） ----------
+let ac = null, out = null, nbuf = null, muted = false;
+function unlock() {
+  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  ac = new AC(); out = ac.createGain(); out.gain.value = muted ? 0 : 0.7;
+  const comp = ac.createDynamicsCompressor(); out.connect(comp); comp.connect(ac.destination);
+  nbuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+  const d = nbuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function tone(f0, f1, vol, len, type, delay) {
+  const t = ac.currentTime + (delay || 0), o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g); g.connect(out); o.start(t); o.stop(t + len + 0.02);
+}
+function hiss(f0, f1, vol, len, q) {
+  const t = ac.currentTime, s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = nbuf; b.type = 'bandpass'; b.Q.value = q || 1; b.frequency.setValueAtTime(f0, t); b.frequency.exponentialRampToValueAtTime(f1, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  s.connect(b); b.connect(g); g.connect(out); s.start(t, Math.random() * 0.4); s.stop(t + len + 0.02);
+}
+const SFX = {
+  swing() { hiss(900, 4200, 0.5, 0.13); },
+  cut() { hiss(5200, 1400, 0.8, 0.2, 0.7); tone(170, 50, 0.6, 0.25); },
+  arrow(n) { const f = 700 * Math.pow(1.06, Math.min(n, 12)); tone(f, f * 0.98, 0.22, 0.3, 'triangle'); hiss(3000, 1500, 0.4, 0.1); },
+  fine() { tone(1320, 1310, 0.2, 0.5, 'triangle', 0.04); tone(1980, 1970, 0.12, 0.6, 'sine', 0.08); },
+  clang() { tone(2100, 1900, 0.16, 0.35, 'square'); tone(3170, 3000, 0.1, 0.3, 'square'); hiss(5000, 3000, 0.3, 0.08); },
+  flash() { tone(1750, 1760, 0.25, 0.22, 'triangle'); tone(2620, 2640, 0.14, 0.25); },
+  feint() { hiss(500, 900, 0.35, 0.12); },
+  bow() { tone(260, 120, 0.2, 0.12, 'triangle'); },
+  hurt() { tone(140, 45, 0.8, 0.4); hiss(400, 150, 0.7, 0.3); },
+  drum(v) { tone(110, 52, 0.42 * (v || 1), 0.28); },
+  win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.22, 0.7, 'triangle', i * 0.1)); },
+  lose() { [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.22, 0.8, 'triangle', 0.2 + i * 0.22)); },
+};
+function play(n, a) { if (ac && ac.state === 'running' && !muted) SFX[n](a); }
+
+// ---------- 状態 ----------
+const cv = document.getElementById('cv'), c = cv.getContext('2d');
+const btnMute = document.getElementById('mute'), btnHome = document.getElementById('home');
+let save = { best: 0, muted: false };
+try { Object.assign(save, JSON.parse(localStorage.getItem('iai.save') || '{}')); } catch (e) { /* 保存なしで続ける */ }
+function store() { try { localStorage.setItem('iai.save', JSON.stringify(save)); } catch (e) { /* 同上 */ } }
+muted = save.muted;
+
+let W = 420, H = 900, SC = 1, DPR = 1, CX = 210, G = null, screen = 'title', paused = false, clock = 0, overAt = 0;
+const me = () => ({ x: CX, y: H - 118 });
+const duelAt = () => ({ x: CX, y: H * 0.36 });
+const archerAt = s => ({ x: CX + s * 158, y: H * 0.185 });
+
+function newGame() {
+  G = {
+    t: 0, score: 0, lives: CFG.LIVES, combo: 0, maxCombo: 0, bestReact: 0, bestMob: 0, kills: 0,
+    arrows: [], duel: null, mob: null, archers: [{ s: -1, down: 0, draw: 0 }, { s: 1, down: 0, draw: 0 }],
+    nextArrow: 1.2, nextFoe: CFG.P1 + 0.4, foeN: 0, seen: { arrow: 0, duel: 0, mob: 0 },
+    lock: 0, lockMax: 1, slash: null, pose: 0, corpses: [], pops: [], parts: [], stop: 0, dark: 0, shake: 0, hurt: 0, beat: 0, end: 0, won: false, record: false,
+  };
+}
+const prog = () => clamp(G.t / CFG.TIME, 0, 1);
+
+function pop(text, x, y, col, size) { G.pops.push({ text, x, y, col: col || INK, size: size || 24, life: 1 }); }
+function burst(x, y, n, col, pow) {
+  for (let i = 0; i < n && G.parts.length < 200; i++) { const a = rand(0, TAU), s = pow * rand(0.25, 1); G.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, a, col, r: rand(2, 6), life: 1, k: rand(1, 2) }); }
+}
+function gain(n) { const v = Math.round(n * (1 + Math.min(G.combo, 20) * 0.05)); G.score += v; return v; }
+function comboUp() { G.combo++; G.maxCombo = Math.max(G.maxCombo, G.combo); }
+
+// ---------- 敵を出す ----------
+// 時刻 a〜b に、ほかの敵への対処が重なっていないか
+function free(a, b, skipArrows) {
+  const hit = (x, y) => a < y && b > x;
+  if (G.duel && hit(G.duel.flash - 0.1, G.duel.dead + 0.3)) return false;
+  if (G.mob && hit(G.mob.align - 0.35, G.mob.align + CFG.MOB_LATE + 0.2)) return false;
+  return skipArrows || !G.arrows.some(o => hit(o.end - 0.42, o.end + 0.05));
+}
+function spawnArrow() {
+  const fly = lerp(CFG.ARROW_T0, CFG.ARROW_T1, prog()), end = G.t + 0.35 + fly;
+  if (!free(end - 0.42, end + 0.05)) return false;
+  const up = G.archers.filter(o => o.down <= 0); if (!up.length) return false;
+  const ar = up[(Math.random() * up.length) | 0], p = archerAt(ar.s), q = me();
+  ar.draw = 0.35;
+  // 弓を放った所からまっすぐ、または途中で曲がって届く
+  const bend = G.t > CFG.P1 ? rand(-1, 1) * lerp(60, 170, prog()) : rand(-40, 40);
+  G.arrows.push({ ar, x0: p.x, y0: p.y, cx: clamp((p.x + q.x) / 2 + bend - ar.s * 20, CX - 195, CX + 195), cy: (p.y + q.y) / 2 - 30, x1: q.x, y1: q.y, start: G.t + 0.35, end, x: p.x, y: p.y, a: Math.PI / 2, n: G.seen.arrow++, shot: false });
+  return true;
+}
+const STANCES = [0, 45, 90, 135].map(d => d * RAD);
+function otherStance(a) { let b; do b = STANCES[(Math.random() * 4) | 0]; while (Math.abs(a - b) < 0.01); return b; }
+function spawnDuel() {
+  const n = G.seen.duel, k = clamp((G.t - CFG.P1) / (CFG.TIME - CFG.P1), 0, 1), d = { n, born: G.t, a: otherStance(-1), from: 0, moved: 0, moves: [], kind: n % 3, feintT: -9, flashed: false };
+  d.from = d.a;
+  let t = G.t + 0.75, cur = d.a;
+  const shifts = n === 0 ? 0 : (Math.random() * lerp(1.5, 3, k)) | 0;
+  for (let i = 0; i < shifts; i++) { cur = otherStance(cur); d.moves.push({ t, a: cur, feint: n > 1 && Math.random() < 0.45 }); t += rand(0.42, 0.7); }
+  t += rand(0.15, n === 0 ? 0.3 : 0.75);
+  if (n > 2 && Math.random() < 0.5 * k + 0.15) d.moves.push({ t, a: otherStance(cur), feint: false }); // 光ると同時に構えを変える
+  d.flash = t; d.dead = t + (n === 0 ? 1.7 : lerp(CFG.DUEL_W0, CFG.DUEL_W1, k));
+  if (!free(d.flash - 0.1, d.dead + 0.3)) return false;
+  G.seen.duel++; G.duel = d; return true;
+}
+function spawnMob() {
+  const k = clamp((G.t - CFG.P2) / (CFG.TIME - CFG.P2), 0, 1), n = G.seen.mob === 0 ? 3 : 3 + ((Math.random() * lerp(1.6, 3, k)) | 0);
+  const T = G.seen.mob === 0 ? 2.2 : lerp(CFG.MOB_T0, CFG.MOB_T1, k), align = G.t + T;
+  if (!free(align - 0.35, align + CFG.MOB_LATE + 0.2)) return false;
+  const phi = rand(-55, 55) * RAD, gap = n > 4 ? 66 : 76, list = [];
+  for (let i = 0; i < n; i++) {
+    const s = (i - (n - 1) / 2) * gap;
+    list.push({ s, off: (i % 2 ? 1 : -1) * rand(75, 150), along: rand(-22, 22), dead: false, x: 0, y: 0 });
+  }
+  G.mob = { n: G.seen.mob++, phi, align, T, born: G.t, x: CX, y: H * 0.42, list, struck: false, ticked: false };
+  return true;
+}
+
+function direct() { // 時刻に応じて敵を出す
+  if (G.t > CFG.TIME - 1.6) return;
+  const t = G.t, mix = t > CFG.P3;
+  if (t >= G.nextFoe && !G.duel && !G.mob) {
+    const wantMob = t > CFG.P2 && G.foeN % 2 === 0;
+    if (wantMob ? spawnMob() : spawnDuel()) { G.foeN++; G.nextFoe = 0; } else G.nextFoe = t + 0.15;
+  }
+  if (t >= G.nextArrow) {
+    let ok = false;
+    if (t < CFG.P1 - 1.4 || mix) ok = spawnArrow();
+    else if (t > 18 && !G.duel && !G.mob) ok = spawnArrow();
+    G.nextArrow = t + (ok ? (t < CFG.P1 ? rand(0.95, 1.35) : mix ? rand(0.6, 1.0) : rand(0.5, 0.8)) : 0.12);
+  }
+}
+function foeGone(wait) { G.nextFoe = G.t + wait; }
+
+// ---------- 斬る ----------
+function segDist(px, py, s) { // 点と斬った線の距離
+  const k = clamp((px - s.x) * s.dx + (py - s.y) * s.dy, -CFG.SLASH_HALF, CFG.SLASH_HALF);
+  return Math.hypot(px - s.x - s.dx * k, py - s.y - s.dy * k);
+}
+function corpse(kind, o, s, extra) { G.corpses.push(Object.assign({ kind, x: o.x, y: o.y, sa: s.a, t: 0, off: clamp((o.x - s.x) * -s.dy + (o.y - s.y) * s.dx, -18, 18) }, extra)); }
+
+function slash(x0, y0, x1, y1) {
+  if (screen !== 'play' || G.end || G.lock > 0) return 'locked';
+  const a = Math.atan2(y1 - y0, x1 - x0), s = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, dx: Math.cos(a), dy: Math.sin(a), a, t: 0, good: false };
+  G.slash = s; G.pose = 0.28; play('swing');
+  let hit = 0, wrong = null;
+
+  for (const o of G.arrows) {
+    if (!o.shot || o.gone || segDist(o.x, o.y, s) > CFG.ARROW_R) continue;
+    const e = crossErr(a, o.a);
+    if (e > CFG.TOL) { wrong = wrong || o; continue; }
+    o.gone = true; hit++; comboUp(); play('arrow', G.combo);
+    if (e < CFG.FINE && o.ar.down <= 0) { // 会心: 矢を射手へはじき返す
+      const p = archerAt(o.ar.s); G.corpses.push({ kind: 'return', x: o.x, y: o.y, tx: p.x, ty: p.y, t: 0, ar: o.ar });
+      play('fine'); pop(`返し +${gain(25)}`, o.x, o.y - 30, SHU, 26);
+    } else { corpse('arrow', o, s, { a: o.a }); pop(`+${gain(10)}`, o.x, o.y - 26, INK, 22); }
+    burst(o.x, o.y, 8, GOLD, 220);
+  }
+
+  const d = G.duel, dp = duelAt();
+  if (d && G.t > d.born + 0.4 && segDist(dp.x, dp.y, s) < CFG.DUEL_R) {
+    if (!d.flashed) { if (!hit) wrong = { early: true, x: dp.x, y: dp.y - 110 }; }
+    else {
+      const e = crossErr(a, d.a);
+      if (e <= CFG.TOL) {
+        const react = G.t - d.flash, quick = clamp(1 - (react - 0.25) / 0.6, 0, 1);
+        hit++; comboUp(); G.kills++; G.bestReact = G.bestReact ? Math.min(G.bestReact, react) : react;
+        corpse('duel', dp, s, { a: d.a, look: d.kind }); G.duel = null; foeGone(lerp(0.7, 0.3, prog()));
+        G.stop = 0.16; G.dark = 0.2; G.shake = 0.25; play('cut'); if (e < CFG.FINE) play('fine');
+        pop(`${e < CFG.FINE ? '会心 ' : ''}+${gain(50 + 50 * quick + (e < CFG.FINE ? 20 : 0))}`, dp.x, dp.y - 135, SHU, 34); pop(`${react.toFixed(2)} 秒`, dp.x, dp.y - 100, INK, 20);
+        burst(dp.x, dp.y, 26, PAPER, 380);
+      } else wrong = { x: dp.x, y: dp.y - 110 };
+    }
+  }
+
+  if (G.mob) {
+    const got = G.mob.list.filter(o => !o.dead && segDist(o.x, o.y, s) < CFG.MOB_R);
+    if (got.length) {
+      for (const o of got) { o.dead = true; corpse('mob', o, s, {}); burst(o.x, o.y, 8, PAPER, 260); }
+      hit += got.length; comboUp(); G.kills += got.length; G.bestMob = Math.max(G.bestMob, got.length); play('cut');
+      const all = got.length === G.mob.list.length, v = gain(10 * got.length * got.length * (all ? 1.5 : 1));
+      if (got.length > 1) { G.stop = all ? 0.16 : 0.07; G.dark = all ? 0.2 : 0; G.shake = 0.2; }
+      pop(got.length > 1 ? `${'〇一二三四五'[got.length]}人斬り +${v}` : `+${v}`, CX, G.mob.y - 95, got.length > 1 ? SHU : INK, all ? 38 : 26);
+      if (G.mob.list.every(o => o.dead)) { G.mob = null; foeGone(lerp(0.7, 0.3, prog())); }
+    }
+  }
+
+  if (hit) { s.good = true; G.lock = G.lockMax = CFG.HIT_LOCK; return 'hit'; }
+  G.lock = G.lockMax = CFG.MISS_LOCK; G.combo = 0;
+  if (wrong) { play('clang'); G.shake = 0.15; pop(wrong.early ? '早い！' : '向きが違う', wrong.x, wrong.y, AI, 28); burst(wrong.x, wrong.y + 60, 8, GOLD, 240); return wrong.early ? 'early' : 'wrong'; }
+  pop('空振り', me().x, me().y - 96, '#6b6054', 22);
+  return 'miss';
+}
+
+function damage() {
+  G.lives--; G.combo = 0; G.hurt = 0.45; G.shake = 0.5; G.lock = 0; play('hurt');
+  burst(me().x, me().y - 30, 16, '#6a9a48', 300);
+  if (G.lives <= 0) finish(false);
+}
+function finish(won) {
+  G.end = 0.01; G.won = won; play(won ? 'win' : 'lose');
+  if (won) { G.score += G.lives * 100; pop('六十秒、守りきった！', CX, H * 0.4, SHU, 34); }
+  G.record = G.score > save.best; if (G.record) { save.best = G.score; store(); }
+}
+
+// ---------- 進める ----------
+function step(dt) {
+  if (G.end) { G.end += dt; return; }
+  G.t += dt; G.lock = Math.max(0, G.lock - dt);
+  if (G.t >= CFG.TIME) { finish(true); return; }
+  for (const o of G.archers) { o.down = Math.max(0, o.down - dt); o.draw = Math.max(0, o.draw - dt); }
+  direct();
+  for (const o of G.arrows) {
+    if (G.t < o.start) continue;
+    if (!o.shot) { o.shot = true; play('bow'); }
+    const k = Math.min(1, (G.t - o.start) / (o.end - o.start)), q = 1 - k;
+    o.x = q * q * o.x0 + 2 * q * k * o.cx + k * k * o.x1; o.y = q * q * o.y0 + 2 * q * k * o.cy + k * k * o.y1;
+    o.a = Math.atan2(q * (o.cy - o.y0) + k * (o.y1 - o.cy), q * (o.cx - o.x0) + k * (o.x1 - o.cx));
+    if (k >= 1 && !o.gone) { o.gone = true; damage(); if (G.end) return; }
+  }
+  G.arrows = G.arrows.filter(o => !o.gone);
+  const d = G.duel;
+  if (d) {
+    while (d.moves.length && G.t >= d.moves[0].t) { const m = d.moves.shift(); d.from = d.a; d.a = m.a; d.moved = G.t; if (m.feint) { d.feintT = G.t; play('feint'); } }
+    if (!d.flashed && G.t >= d.flash) { d.flashed = true; play('flash'); }
+    if (G.t >= d.dead) { G.duel = null; foeGone(0.9); damage(); if (G.end) return; }
+  }
+  const m = G.mob;
+  if (m) {
+    const u = (m.align - G.t) / m.T, f = Math.sign(u) * Math.pow(Math.abs(u), 1.35), p = me();
+    if (!m.ticked && u <= 0.1) { m.ticked = true; play('flash'); }
+    const late = clamp((G.t - m.align - CFG.MOB_LATE * 0.45) / (CFG.MOB_LATE * 0.55), 0, 1);
+    for (const o of m.list) {
+      const s = o.s + o.along * f, w = o.off * f * 1.25;
+      o.x = lerp(clamp(m.x + Math.cos(m.phi) * s - Math.sin(m.phi) * w, CX - 190, CX + 190), p.x, late * late); o.y = lerp(m.y + Math.sin(m.phi) * s + Math.cos(m.phi) * w, p.y - 40, late * late);
+    }
+    if (late >= 1) { G.mob = null; foeGone(0.9); damage(); }
+  }
+}
+function animate(dt) {
+  if (G.slash && (G.slash.t += dt) > 0.3) G.slash = null;
+  G.pose = Math.max(0, G.pose - dt); G.shake = Math.max(0, G.shake - dt); G.hurt = Math.max(0, G.hurt - dt); G.dark = Math.max(0, G.dark - dt);
+  for (const o of G.corpses) { o.t += dt; if (o.kind === 'return' && o.t > 0.28 && !o.done) { o.done = true; if (o.ar.down <= 0) { o.ar.down = 4; G.kills++; burst(o.tx, o.ty, 14, PAPER, 260); } } }
+  G.corpses = G.corpses.filter(o => o.t < (o.kind === 'return' ? 0.3 : 0.9));
+  for (const q of G.parts) { q.vy += 420 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += 5 * dt; q.life -= q.k * dt; }
+  G.parts = G.parts.filter(q => q.life > 0);
+  for (const q of G.pops) { q.y -= 30 * dt; q.life -= 1.1 * dt; }
+  G.pops = G.pops.filter(q => q.life > 0);
+}
+
+// ---------- 絵 ----------
+function text(s, x, y, size, col, align, edge, face) {
+  c.font = `${size}px ${face || FACE}`; c.textAlign = align || 'center'; c.textBaseline = 'middle';
+  if (edge) { c.lineJoin = 'round'; c.lineWidth = size * 0.24; c.strokeStyle = edge; c.strokeText(s, x, y); }
+  c.fillStyle = col; c.fillText(s, x, y);
+}
+function shape(pts, fill, lw) {
+  c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath();
+  c.lineJoin = 'round'; c.fillStyle = fill; c.fill(); if (lw) { c.lineWidth = lw; c.strokeStyle = INK; c.stroke(); }
+}
+function blade(a, len, glow, w) { // 中央を原点に、角度 a の刀
+  c.save(); c.rotate(a);
+  if (glow) { c.strokeStyle = glow; c.lineWidth = w * 3; c.lineCap = 'round'; c.beginPath(); c.moveTo(-len * 0.3, 0); c.lineTo(len / 2, 0); c.stroke(); }
+  shape([[-len * 0.27, -w / 2], [len * 0.44, -w / 2], [len / 2, w * 0.1], [len * 0.44, w / 2], [-len * 0.27, w / 2]], glow ? '#ffe3dc' : '#e6ebee', 2.5);
+  shape([[-len / 2, -w * 0.45], [-len * 0.28, -w * 0.45], [-len * 0.28, w * 0.45], [-len / 2, w * 0.45]], '#4a2a18', 2.5);
+  shape([[-len * 0.29, -w * 1.1], [-len * 0.25, -w * 1.1], [-len * 0.25, w * 1.1], [-len * 0.29, w * 1.1]], GOLD, 2.5);
+  c.restore();
+}
+// 紙人形の剣客。原点は胸
+function drawDuel(a, look, hot) {
+  a -= Math.PI; // 線としての向きは同じまま、刃先を上に向ける
+  const robe = ['#5b6478', '#7a4a4a', '#4f6650'][look];
+  shape([[-34, 40], [34, 40], [62, 142], [-62, 142]], '#3a3530', 3);
+  c.beginPath(); c.moveTo(0, 52); c.lineTo(0, 140); c.moveTo(-18, 52); c.lineTo(-28, 140); c.moveTo(18, 52); c.lineTo(28, 140); c.strokeStyle = 'rgba(251,247,238,.25)'; c.lineWidth = 2; c.stroke();
+  shape([[-30, -44], [30, -44], [78, 6], [60, 30], [38, 16], [36, 52], [-36, 52], [-38, 16], [-60, 30], [-78, 6]], robe, 3);
+  shape([[-12, -44], [12, -44], [0, 8]], PAPER, 2);
+  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.arc(0, -68, 28, 0, TAU); c.fill(); c.stroke();
+  if (look === 1) shape([[-60, -74], [0, -116], [60, -74]], '#c9a566', 3); // 笠
+  else { c.fillStyle = INK; c.beginPath(); c.arc(0, -74, 29, Math.PI, 0); c.fill(); c.beginPath(); c.ellipse(0, -106, 8, 13, look ? 0.5 : 0, 0, TAU); c.fill(); }
+  c.fillStyle = hot ? SHU : INK; c.beginPath(); c.ellipse(-10, -64, hot ? 5 : 4, hot ? 4 : 2, 0.25, 0, TAU); c.ellipse(10, -64, hot ? 5 : 4, hot ? 4 : 2, -0.25, 0, TAU); c.fill();
+  blade(a, 214, hot ? 'rgba(192,57,43,.55)' : null, 13);
+  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 2.5;
+  for (const k of [-0.42, -0.34]) { c.beginPath(); c.arc(Math.cos(a) * 214 * k, Math.sin(a) * 214 * k, 9, 0, TAU); c.fill(); c.stroke(); }
+}
+function drawMob() {
+  shape([[-14, 2], [14, 2], [21, 34], [-21, 34]], '#3a3530', 2.5);
+  shape([[-13, -10], [13, -10], [28, 8], [15, 14], [-15, 14], [-28, 8]], '#8b7355', 2.5);
+  c.fillStyle = PAPER; c.lineWidth = 2.5; c.strokeStyle = INK; c.beginPath(); c.arc(0, -20, 15, 0, TAU); c.fill(); c.stroke();
+  shape([[-24, -24], [0, -41], [24, -24]], '#5a4f43', 2.5);
+  c.fillStyle = INK; c.fillRect(-8, -19, 5, 2.5); c.fillRect(3, -19, 5, 2.5);
+}
+function drawArrow(a) {
+  c.save(); c.rotate(a); c.lineCap = 'round';
+  c.strokeStyle = PAPER; c.lineWidth = 11; c.beginPath(); c.moveTo(-42, 0); c.lineTo(38, 0); c.stroke();
+  c.strokeStyle = '#6b4324'; c.lineWidth = 5; c.beginPath(); c.moveTo(-42, 0); c.lineTo(30, 0); c.stroke();
+  shape([[26, -9], [48, 0], [26, 9]], INK, 0);
+  shape([[-48, -10], [-26, -10], [-20, 0], [-26, 10], [-48, 10], [-42, 0]], SHU, 2);
+  c.restore();
+}
+function drawArcher(o) {
+  const p = archerAt(o.s); c.save(); c.translate(p.x, p.y);
+  if (o.down > 0) { c.globalAlpha = o.down < 0.5 ? 1 - o.down * 2 : 0; }
+  c.scale(-o.s, 1);
+  shape([[-15, 0], [15, 0], [22, 44], [-22, 44]], '#4b5a66', 2.5);
+  c.fillStyle = PAPER; c.lineWidth = 2.5; c.beginPath(); c.arc(0, -14, 15, 0, TAU); c.fill(); c.stroke();
+  c.fillStyle = INK; c.beginPath(); c.arc(0, -17, 15.5, Math.PI, 0); c.fill(); c.fillRect(2, -13, 5, 3);
+  const pull = o.draw > 0 ? 14 * (1 - o.draw / 0.35) + 4 : 0;
+  c.strokeStyle = '#6b4324'; c.lineWidth = 4; c.beginPath(); c.arc(8, 14, 28, -1.2, 1.2); c.stroke();
+  c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.moveTo(18, -12); c.lineTo(18 - pull, 14); c.lineTo(18, 40); c.stroke();
+  c.restore();
+}
+function drawMe() { // 一柳（うしろ姿）
+  const p = me(), sl = G.pose > 0 ? G.pose / 0.28 : 0, tired = G.lock > 0.1 ? 1 : 0, dir = G.slash ? Math.sign(G.slash.dx || 1) : 1;
+  c.save(); c.translate(p.x + (tired ? Math.sin(clock * 40) * 2 : 0), p.y + tired * 9); c.rotate(sl * 0.14 * dir);
+  if (G.hurt > 0 && Math.sin(clock * 50) > 0) c.globalAlpha = 0.45;
+  c.fillStyle = 'rgba(28,23,18,.16)'; c.beginPath(); c.ellipse(0, 92, 74, 13, 0, 0, TAU); c.fill();
+  shape([[-28, 30], [28, 30], [58, 92], [-58, 92]], '#3a3f55', 3);
+  shape([[-28, -22], [28, -22], [52, 26], [32, 36], [-32, 36], [-52, 26]], '#fff', 3);
+  shape([[-29, 22], [29, 22], [31, 38], [-31, 38]], '#4f7a3a', 3);
+  if (sl) { c.save(); c.translate(dir * 46, 0); blade(-Math.PI / 2 + dir * (0.5 + (1 - sl) * 0.7), 130, null, 9); c.restore(); }
+  else { c.save(); c.translate(-30, 38); c.rotate(0.42); shape([[-66, -5], [42, -5], [42, 5], [-66, 5]], '#7a2f28', 2.5); shape([[44, -5], [74, -5], [74, 5], [44, 5]], '#4a2a18', 2.5); c.restore(); }
+  c.fillStyle = '#8a5230'; c.strokeStyle = INK; c.lineWidth = 6; c.beginPath();
+  for (let i = 0; i < 11; i++) { const a = i / 11 * TAU, x = Math.cos(a) * 25, y = -52 + Math.sin(a) * 23; c.moveTo(x + 13, y); c.arc(x, y, 13, 0, TAU); }
+  c.stroke(); c.moveTo(26, -52); c.arc(0, -52, 26, 0, TAU); c.fill();
+  c.strokeStyle = '#6b3d22'; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath();
+  for (const [x, y] of [[-16, -62], [8, -68], [-4, -46], [18, -48], [-22, -40], [6, -32]]) { c.moveTo(x + 7, y); c.arc(x, y, 7, 0, 4); } c.stroke();
+  c.fillStyle = '#6a9a48'; c.strokeStyle = INK; c.lineWidth = 2; c.beginPath(); c.moveTo(12, -82); c.quadraticCurveTo(28, -104, 38, -84); c.quadraticCurveTo(24, -76, 12, -82); c.fill(); c.stroke();
+  c.restore();
+  if (tired) { // 斬れない残り時間
+    c.lineWidth = 7; c.strokeStyle = 'rgba(28,23,18,.2)'; c.beginPath(); c.arc(p.x, p.y - 118, 15, 0, TAU); c.stroke();
+    c.strokeStyle = AI; c.beginPath(); c.arc(p.x, p.y - 118, 15, -Math.PI / 2, -Math.PI / 2 + TAU * G.lock / G.lockMax); c.stroke();
+  }
+}
+function drawCorpse(o) {
+  if (o.kind === 'return') { const k = clamp(o.t / 0.28, 0, 1); c.save(); c.translate(lerp(o.x, o.tx, k), lerp(o.y, o.ty, k)); drawArrow(Math.atan2(o.ty - o.y, o.tx - o.x)); c.restore(); return; }
+  const t = o.t, nx = -Math.sin(o.sa), ny = Math.cos(o.sa);
+  for (const side of [-1, 1]) { // 斬った線で 2 つに分けて、ずらして描く
+    c.save(); c.globalAlpha = clamp((0.9 - t) * 2.2, 0, 1);
+    const g = 4 + t * 95;
+    c.translate(o.x + nx * side * g + Math.cos(o.sa) * side * t * 40, o.y + ny * side * g + t * t * 260); c.rotate(side * t * 0.7);
+    c.save(); c.rotate(o.sa); c.beginPath(); c.rect(-400, side > 0 ? -o.off : -400 - o.off, 800, 400); c.restore(); c.clip();
+    if (o.kind === 'duel') drawDuel(o.a, o.look, false); else if (o.kind === 'mob') drawMob(); else drawArrow(o.a);
+    c.restore();
+  }
+}
+function guide(x, y, a) { // 斬る向きの手本
+  c.save(); c.translate(x, y); c.rotate(a + Math.PI / 2); const k = (clock * 1.6) % 1;
+  c.strokeStyle = 'rgba(192,57,43,.8)'; c.lineWidth = 5; c.lineCap = 'round'; c.setLineDash([3, 12]); c.beginPath(); c.moveTo(-105, 0); c.lineTo(105, 0); c.stroke(); c.setLineDash([]);
+  c.fillStyle = SHU; c.beginPath(); c.arc(-105 + 210 * k, 0, 10, 0, TAU); c.fill(); c.restore();
+}
+
+function scene() {
+  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#efe3c8'); g.addColorStop(0.55, BG); g.addColorStop(1, '#ddcfae'); c.fillStyle = g; c.fillRect(-30, -30, W + 60, H + 60);
+  const left = G ? 1 - prog() : 1; // 日が沈む = 残り時間
+  c.fillStyle = 'rgba(192,57,43,.85)'; c.beginPath(); c.arc(CX, H * (0.30 - 0.12 * left), 62, 0, TAU); c.fill();
+  c.fillStyle = '#c9bd9c'; c.beginPath(); c.moveTo(-30, H * 0.31); for (let x = -30; x <= W + 30; x += 15) c.lineTo(x, H * (0.265 + 0.022 * Math.sin((x - CX) / 60) + 0.012 * Math.sin((x - CX) / 23))); c.lineTo(W + 30, H); c.lineTo(-30, H); c.fill();
+  const f = c.createLinearGradient(0, H * 0.28, 0, H); f.addColorStop(0, '#d8cba8'); f.addColorStop(0.3, '#eadfc4'); f.addColorStop(1, '#dccdaa'); c.fillStyle = f; c.fillRect(-30, H * 0.3, W + 60, H);
+  c.strokeStyle = 'rgba(90,79,67,.16)'; c.lineWidth = 2; c.beginPath(); for (let i = -9; i <= 9; i++) { c.moveTo(CX + i * 34, H * 0.3); c.lineTo(CX + i * 130, H); } c.stroke();
+  c.lineCap = 'round'; // 左右から垂れる柳
+  for (const s of [-1, 1]) for (let i = 0; i < 6; i++) {
+    const x = s < 0 ? i * 17 - 12 : W + 12 - i * 17, len = H * (0.15 + 0.05 * Math.sin(i * 2.3 + s)), sw = Math.sin(clock * 1.2 + i * 0.8) * 7;
+    c.strokeStyle = '#6d8a4a'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, -10); c.quadraticCurveTo(x, len * 0.6, x + sw, len); c.stroke();
+    c.fillStyle = '#7f9c58'; c.beginPath(); for (let j = 1; j < 9; j++) { const y = len * j / 8.5, lx = x + sw * (j / 8.5) ** 2; c.moveTo(lx, y); c.ellipse(lx + (j % 2 ? 5 : -5), y + 5, 3, 8, j % 2 ? -0.6 : 0.6, 0, TAU); } c.fill();
+  }
+}
+function render() {
+  c.setTransform(DPR * SC, 0, 0, DPR * SC, 0, 0);
+  c.save(); if (G.shake > 0) c.translate(Math.sin(clock * 91) * G.shake * 16, Math.cos(clock * 77) * G.shake * 16);
+  scene();
+  if (screen === 'title') { drawMe(); c.restore(); title(); return; }
+  for (const o of G.archers) drawArcher(o);
+  const d = G.duel;
+  if (d) {
+    const p = duelAt(), age = G.t - d.born, inn = clamp(age / 0.45, 0, 1), k = clamp((G.t - d.moved) / 0.09, 0, 1), fe = clamp(1 - (G.t - d.feintT) / 0.25, 0, 1);
+    let da = d.a - d.from; if (da > Math.PI / 2) da -= Math.PI; if (da < -Math.PI / 2) da += Math.PI;
+    const near = d.flashed ? clamp((G.t - d.flash) / (d.dead - d.flash), 0, 1) : fe * 0.4;
+    c.save(); c.translate(p.x, p.y - (1 - inn) * 60 + near * near * 36); const z = (0.7 + 0.3 * inn) * (1 + near * near * 0.16); c.scale(z, z); c.globalAlpha = inn;
+    c.fillStyle = 'rgba(28,23,18,.16)'; c.beginPath(); c.ellipse(0, 144, 76, 13, 0, 0, TAU); c.fill();
+    drawDuel(d.moved ? d.from + da * k : d.a, d.kind, d.flashed); c.restore();
+    if (d.flashed) {
+      const r = 1 - near; c.lineWidth = 7; c.strokeStyle = SHU; c.beginPath(); c.arc(p.x, p.y, 132, -Math.PI / 2, -Math.PI / 2 + TAU * r); c.stroke();
+      if (d.n < 2) guide(p.x, p.y, d.a);
+    }
+  }
+  if (G.mob) for (const o of G.mob.list) if (!o.dead) { c.save(); c.translate(o.x, o.y); c.globalAlpha = clamp((G.t - G.mob.born) / 0.25, 0, 1); c.fillStyle = 'rgba(28,23,18,.15)'; c.beginPath(); c.ellipse(0, 35, 25, 6, 0, 0, TAU); c.fill(); drawMob(); c.restore(); }
+  for (const o of G.corpses) drawCorpse(o);
+  drawMe();
+  for (const o of G.arrows) if (o.shot) { c.save(); c.translate(o.x, o.y); drawArrow(o.a); c.restore(); if (o.n < 3) guide(o.x, o.y, o.a); }
+  if (G.dark > 0) { c.fillStyle = `rgba(20,16,12,${clamp(G.dark * 6, 0, 0.82)})`; c.fillRect(-30, -30, W + 60, H + 60); }
+  if (G.slash) {
+    const s = G.slash, k = s.t / 0.3, w = (s.good ? 17 : 9) * (1 - k), L = CFG.SLASH_HALF * (0.75 + 0.25 * Math.min(1, k * 5));
+    c.save(); c.translate(s.x, s.y); c.rotate(s.a);
+    c.beginPath(); c.moveTo(-L, 0); c.quadraticCurveTo(0, -w, L, 0); c.quadraticCurveTo(0, w, -L, 0); c.fillStyle = s.good ? '#fff' : '#8a7f72'; c.lineWidth = 3; c.strokeStyle = s.good ? SHU : 'rgba(28,23,18,.4)'; c.stroke(); c.fill(); c.restore();
+  } else if (trail.length > 1 && !fired) {
+    c.strokeStyle = 'rgba(28,23,18,.4)'; c.lineWidth = 5; c.beginPath(); trail.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.stroke();
+  }
+  for (const q of G.parts) { c.globalAlpha = clamp(q.life * 1.5, 0, 1); c.fillStyle = q.col; c.save(); c.translate(q.x, q.y); c.rotate(q.a); c.fillRect(-q.r, -q.r * 0.6, q.r * 2, q.r * 1.2); c.restore(); }
+  for (const q of G.pops) { c.globalAlpha = clamp(q.life * 2.5, 0, 1); c.font = `${q.size}px ${FACE}`; const h = c.measureText(q.text).width / 2 + 10; text(q.text, clamp(q.x, h, W - h), q.y, q.size, q.col, 'center', PAPER); }
+  c.globalAlpha = 1; c.restore();
+  if (G.hurt > 0) { c.fillStyle = `rgba(192,57,43,${G.hurt * 0.55})`; c.fillRect(0, 0, W, H); }
+  hud();
+  if (screen === 'over') over();
+  if (paused) { veil(0.75); text('ひとやすみ', W / 2, H * 0.45, 46, INK); text('押すと再開', W / 2, H * 0.45 + 50, 20, INK); }
+}
+function veil(a) { c.fillStyle = `rgba(242,234,216,${a})`; c.fillRect(0, 0, W, H); }
+function hud() {
+  const left = Math.max(0, Math.ceil(CFG.TIME - G.t)), top = 34 + insetTop;
+  text(String(left), CX, top, left <= 10 ? 48 : 42, left <= 10 ? SHU : INK, 'center', PAPER);
+  text(`${G.score} 点`, CX - 195, top - 4, 23, INK, 'left', PAPER);
+  if (G.combo > 1) text(`${G.combo} 連`, CX - 195, top + 26, 18, SHU, 'left', PAPER);
+  for (let i = 0; i < CFG.LIVES; i++) { // 残り = 柳の葉
+    c.save(); c.translate(CX + 184 - i * 27, top); c.rotate(0.5); c.fillStyle = i < G.lives ? '#5d8f3c' : 'rgba(28,23,18,.13)'; c.strokeStyle = INK; c.lineWidth = i < G.lives ? 2.5 : 1; c.beginPath(); c.moveTo(0, -16); c.quadraticCurveTo(13, 0, 0, 16); c.quadraticCurveTo(-13, 0, 0, -16); c.fill(); c.stroke(); c.restore();
+  }
+  let h = '';
+  if (G.arrows.some(o => o.shot && o.n < 3)) h = '矢と 十字に斬る';
+  else if (G.duel && G.duel.n < 2) h = G.duel.flashed ? '刀と 十字に斬れ！' : '赤く光るまで 待て…';
+  else if (G.mob && G.mob.n < 2) h = '一列に並んだら 一太刀';
+  if (h && !G.end) text(h, CX, H * 0.665, 29, SHU, 'center', PAPER);
+}
+function button(s, y) { c.fillStyle = SHU; c.beginPath(); c.roundRect(W / 2 - 105, y - 30, 210, 60, 30); c.fill(); text(s, W / 2, y, 25, PAPER); }
+function title() {
+  veil(0.28); const y = H * 0.16, x = W / 2;
+  text('居合やなぎ', x, y, 72, INK, 'center', PAPER, BRUSH);
+  text('六十秒', x, y + 58, 30, SHU, 'center', PAPER, BRUSH);
+  const by = H * 0.41;
+  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.roundRect(x - 178, by - 78, 356, 172, 14); c.fill(); c.stroke();
+  for (const [dx, a] of [[-92, 0.75], [92, 1.9]]) {
+    c.save(); c.translate(x + dx, by - 16); c.scale(0.72, 0.72); if (dx < 0) blade(a, 150, null, 12); else drawArrow(a);
+    const k = clamp(((clock * 0.8) % 1) * 1.7, 0, 1); c.rotate(a + Math.PI / 2); c.strokeStyle = SHU; c.lineWidth = 8; c.lineCap = 'round'; c.beginPath(); c.moveTo(-72, 0); c.lineTo(-72 + 144 * k, 0); c.stroke(); c.restore();
+  }
+  text('刀とも矢とも、十字に斬る', x, by + 64, 22, INK);
+  button('はじめる', H * 0.6);
+  if (save.best) text(`最高 ${save.best} 点`, x, H * 0.6 + 52, 19, INK, 'center', PAPER);
+}
+const RANKS = [[0, '素振りから'], [600, '門下生'], [1800, '免許皆伝'], [3300, '剣豪'], [4800, '一柳流 開祖']];
+function over() {
+  veil(0.62); const x = W / 2, y = H * 0.44;
+  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.roundRect(x - 185, y - 195, 370, 390, 16); c.fill(); c.stroke();
+  text(G.won ? '六十秒、守りきった' : `無念… 残り ${Math.ceil(CFG.TIME - G.t)} 秒`, x, y - 156, 25, G.won ? SHU : '#5a4f43');
+  text(`${G.score} 点`, x, y - 98, 58, INK);
+  text(G.record ? '新記録！' : `最高 ${save.best} 点`, x, y - 52, 20, G.record ? SHU : '#5a4f43');
+  text(RANKS.filter(r => G.score >= r[0]).pop()[1], x, y - 4, 34, SHU, 'center', null, BRUSH);
+  text(`最速の一太刀 ${G.bestReact ? G.bestReact.toFixed(2) + ' 秒' : 'なし'}`, x, y + 44, 18, INK);
+  text(`まとめ斬り 最大 ${G.bestMob} 人 ・ ${G.maxCombo} 連`, x, y + 72, 18, INK);
+  button('もう一度', y + 140);
+}
+
+// ---------- 入力 ----------
+let pid = null, trail = [], fired = false, insetTop = 0;
+const at = e => ({ x: e.clientX / SC, y: e.clientY / SC, t: e.timeStamp / 1000 });
+function trySlash(min) {
+  const q = trail[trail.length - 1]; while (trail.length > 2 && q.t - trail[0].t > CFG.SWIPE_WINDOW) trail.shift();
+  const p = trail[0]; if (Math.hypot(q.x - p.x, q.y - p.y) < min) return;
+  if (G.lock > 0) return; // 斬れるようになった時点でまだ振っていれば斬る
+  fired = true; slash(p.x, p.y, q.x, q.y);
+}
+function start() { newGame(); screen = 'play'; paused = false; sync(); }
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault(); unlock(); if (pid !== null || e.button > 0) return;
+  if (paused) { paused = false; return; }
+  if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) { start(); return; }
+  pid = e.pointerId; try { cv.setPointerCapture(pid); } catch (x) { /* なくても遊べる */ }
+  trail = [at(e)]; fired = false;
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerId !== pid || fired || screen !== 'play' || paused) return;
+  const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const q of list.length ? list : [e]) { trail.push(at(q)); trySlash(CFG.SWIPE_LEN); if (fired) break; }
+});
+function up(e, cancel) {
+  if (e.pointerId !== pid) return; pid = null;
+  if (!fired && !cancel && screen === 'play' && !paused && trail.length > 1) trySlash(CFG.SWIPE_MIN);
+  trail = [];
+}
+window.addEventListener('pointerup', e => up(e, false)); window.addEventListener('pointercancel', e => up(e, true));
+cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('#tools')) return;
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { unlock(); if (paused) paused = false; else if (screen === 'title' || (screen === 'over' && performance.now() - overAt > 500)) start(); }
+  else if (e.code === 'KeyP' || e.code === 'Escape') { if (screen === 'play') paused = !paused; }
+});
+const rest = () => { if (screen === 'play' && !G.end) { paused = true; pid = null; trail = []; } };
+window.addEventListener('blur', rest); document.addEventListener('visibilitychange', () => { if (document.hidden) rest(); });
+function sync() { btnMute.textContent = muted ? '音 OFF' : '音 ON'; if (btnHome) btnHome.hidden = screen === 'play'; btnMute.hidden = screen === 'play'; }
+btnMute.addEventListener('click', () => { muted = save.muted = !muted; store(); unlock(); if (out) out.gain.value = muted ? 0 : 0.7; sync(); btnMute.blur(); });
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight; DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+  SC = Math.min(w / 420, h / 700); W = w / SC; H = h / SC; CX = W / 2;
+  const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;height:env(safe-area-inset-top)'; document.body.appendChild(probe); insetTop = probe.offsetHeight / SC; probe.remove();
+}
+window.addEventListener('resize', resize);
+
+let prev = performance.now(), auto = true;
+function frame(now) {
+  let dt = clamp((now - prev) / 1000, 0, 0.05); prev = now;
+  if (!paused && auto) {
+    clock += dt;
+    if (screen !== 'title') {
+      if (G.stop > 0) G.stop -= dt;
+      else {
+        if (!G.end) { const b = Math.floor(G.t / (G.t > CFG.TIME - 10 ? 0.4 : 0.8)); if (b !== G.beat) { G.beat = b; play('drum', b % 4 ? 0.5 : 1); } }
+        step(dt); animate(dt);
+      }
+      if (screen === 'play' && G.end > 1.3) { screen = 'over'; overAt = performance.now(); sync(); }
+    }
+  }
+  render(); requestAnimationFrame(frame);
+}
+resize(); newGame(); sync();
+window.IaiGame = { CFG, get G() { return G; }, get screen() { return screen; }, view: () => ({ W, H, SC, CX }), duelAt, start, step, animate, slash, crossErr, manual(v) { auto = !v; }, wake() { paused = false; } }; // test/ とコンソール用
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
