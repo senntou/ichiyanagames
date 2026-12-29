@@ -64,6 +64,7 @@
     grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
     gap: 22px;
   }
+  @media (min-width: 640px) { .games { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .card {
     display: flex;
     flex-direction: column;
@@ -110,6 +111,7 @@
   .card.issen .play { background: var(--shu); }
   .card.miru  .play { background: #4a2a18; }
   .card.maker .play { background: #3b4bb8; }
+  .card.iai   .play { background: #8e2a22; }
 
   footer { text-align: center; margin-top: 40px; font-size: 12px; color: var(--ink-soft); }
 </style>
@@ -199,6 +201,37 @@
         <h2>いちやなぎメーカー</h2>
         <p class="tag">文字つなぎパズル</p>
         <p class="desc">盤面の文字を「い・ち・や・な・ぎ」の順になぞってつなげ、迫る壁や城門を打ち砕く。テンポよく作ってコンボとフィーバーを狙え。</p>
+        <span class="play">遊ぶ →</span>
+      </span>
+    </a>
+
+    <a class="card iai" href="iai/">
+      <span class="thumb" aria-hidden="true">
+        <svg viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+          <rect width="320" height="200" fill="#1c1712"/>
+          <circle cx="160" cy="88" r="62" fill="#c0392b"/>
+          <g stroke="#1c1712" stroke-width="3" stroke-linejoin="round">
+            <g>
+              <path d="M136 142 H184 L202 214 H118 Z" fill="#3a3530"/>
+              <path d="M138 82 H182 L216 118 L202 136 L186 126 V148 H134 V126 L118 136 L104 118 Z" fill="#5b6478"/>
+              <path d="M151 82 H169 L160 118 Z" fill="#fbf7ee"/>
+              <circle cx="160" cy="62" r="21" fill="#fbf7ee"/>
+              <path d="M114 58 L160 26 L206 58 Z" fill="#c9a566"/>
+            </g>
+            <g transform="rotate(-45 160 116)">
+              <path d="M112 111 H228 L242 116 L228 121 H112 Z" fill="#e6ebee"/>
+              <path d="M80 111.5 H108 V120.5 H80 Z" fill="#4a2a18"/>
+              <path d="M107 105 H113 V127 H107 Z" fill="#d9a21b"/>
+            </g>
+          </g>
+          <circle cx="152" cy="66" r="3" fill="#c0392b"/><circle cx="168" cy="66" r="3" fill="#c0392b"/>
+          <path d="M42 12 Q164 112 278 196 Q156 120 42 12 Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span class="body">
+        <h2>居合やなぎ</h2>
+        <p class="tag">待って一太刀のエンドレス居合</p>
+        <p class="desc">刀とも矢とも、十字に斬る。斬れば時間が延び、やられると縮む。フェイント・霧・夜討ちを見抜いて、どこまでも続く陣を斬り進め。</p>
         <span class="play">遊ぶ →</span>
       </span>
     </a>
