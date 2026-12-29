@@ -13,24 +13,31 @@ async function swipe(t) { // t = {x,y,a}（ゲーム内の座標）
   const at = k => [(t.x + Math.cos(t.a) * L * k) * s, (t.y + Math.sin(t.a) * L * k) * s];
   await T('touchStart', at(-1)); for (let i = 1; i <= n; i++) await T('touchMove', at(-1 + 2 * i / n)); await T('touchEnd');
 }
-const only = (sec, foe) => page.evaluate(([sec, foe]) => { const G = IaiGame.G; G.t = sec; G.arrows = []; G.duel = G.mob = null; G.nextArrow = foe ? 99 : 0; G.nextFoe = foe ? 0 : 99; G.lock = 0; G.lives = 3; }, [sec, foe]);
+const go = (n, k) => page.evaluate(([n, k]) => IaiGame.wave(n, k), [n, k]), get = f => page.evaluate(f);
+const toFlash = async d => tick(await page.evaluate(d => IaiGame.G.duel.flash - IaiGame.G.t + d, d));
 await page.waitForTimeout(500); await shot('1_title');
 await T('touchStart', [195, 400]); await T('touchEnd'); ok('タップで開始', await page.evaluate(() => IaiGame.screen === 'play'));
 await page.evaluate(() => IaiGame.manual(true));
-await tick(2.7); await shot('2_arrow');
+await tick(.4); await shot('1b_banner'); await tick(2.2); await shot('2_arrow');
 await swipe(await page.evaluate(() => { const o = IaiGame.G.arrows[0]; return { x: o.x, y: o.y, a: o.a + Math.PI / 2 }; }));
 ok('矢を斬る', await page.evaluate(() => IaiGame.G.combo === 1)); await tick(.05); await shot('3_arrow_cut');
-await only(12, true); await tick(.6);
 const mid = () => page.evaluate(() => ({ ...IaiGame.duelAt(), a: IaiGame.G.duel.a + Math.PI / 2 }));
-await swipe(await mid()); ok('早すぎる一太刀は弾かれる', await page.evaluate(() => IaiGame.G.duel && IaiGame.G.lock > .3)); await tick(.05); await shot('4_early');
-await tick(await page.evaluate(() => IaiGame.G.duel.flash - IaiGame.G.t + .25)); await shot('5_duel');
-await swipe(await mid()); ok('剣客を斬る', await page.evaluate(() => !IaiGame.G.duel && IaiGame.G.kills > 0)); await shot('6_duel_flash'); await tick(.22); await shot('7_duel_cut');
-await page.evaluate(() => { IaiGame.G.foeN = 0; }); await only(40, true); await tick(.6); await shot('8_mob_before');
-await tick(await page.evaluate(() => IaiGame.G.mob.align - IaiGame.G.t)); await shot('9_mob');
-await swipe(await page.evaluate(() => ({ x: IaiGame.G.mob.x, y: IaiGame.G.mob.y, a: IaiGame.G.mob.phi })));
-ok('まとめ斬り', await page.evaluate(() => IaiGame.G.bestMob >= 3 && !IaiGame.G.mob)); await tick(.2); await shot('10_mob_cut');
-await only(59.9, false); await tick(.3); await page.evaluate(() => { IaiGame.manual(false); }); await page.waitForTimeout(2200);
-ok('結果画面', await page.evaluate(() => IaiGame.screen === 'over')); await shot('11_over');
+await go(2, 'ken'); await tick(.5);
+await swipe(await mid()); ok('早すぎる一太刀は弾かれる', await get(() => IaiGame.G.duel && IaiGame.G.lock > .3)); await shot('4_early');
+await toFlash(.3); await get(() => { IaiGame.G.left = 30; }); await shot('5_duel'); await swipe(await mid());
+ok('剣客を斬ると時間が増える', await get(() => !IaiGame.G.duel && IaiGame.G.left > 30)); await tick(.2); await shot('6_duel_cut');
+await go(2, 'ken'); await tick(.1); await get(() => { IaiGame.G.left = 30; }); await tick(4);
+ok('やられると時間が減る', await get(() => IaiGame.G.left < 22)); await shot('7_hurt');
+await go(3, 'zo'); await tick(.1); await tick(await get(() => IaiGame.G.mob.align - IaiGame.G.t)); await shot('8_mob');
+await swipe(await get(() => ({ x: IaiGame.G.mob.x, y: IaiGame.G.mob.y, a: IaiGame.G.mob.phi }))); ok('まとめ斬り', await get(() => IaiGame.G.bestMob >= 3));
+await go(6, 'kiri'); await tick(1); await shot('9_mist');
+await go(7, 'yoru'); await tick(1.1); await shot('10_night'); if (await get(() => !!IaiGame.G.duel)) { await toFlash(.1); await shot('11_night_flash'); }
+await go(5, 'boss'); await tick(.8); const hp = await get(() => IaiGame.G.duel.hp); await get(() => { IaiGame.G.left = 8; });
+for (let i = 0; i < hp; i++) { await toFlash(.2); if (i === 1) await shot('12_boss'); await swipe(await mid()); }
+ok('強敵を' + hp + '太刀で倒す', await get(() => !IaiGame.G.duel)); await tick(.3); await shot('13_boss_cut'); await tick(1.2);
+ok('次の陣へ進む', await get(() => IaiGame.G.wave === 6)); await shot('14_next');
+await get(() => { IaiGame.G.rest = 0; IaiGame.G.left = .1; IaiGame.manual(false); }); await page.waitForFunction(() => IaiGame.screen === 'over', null, { timeout: 15000 }); await page.waitForTimeout(900);
+ok('結果画面', await get(() => IaiGame.screen === 'over')); await shot('15_over');
 await T('touchStart', [195, 500]); await T('touchEnd'); ok('もう一度', await page.evaluate(() => IaiGame.screen === 'play'));
-await page.setViewportSize({ width: 1280, height: 720 }); await page.waitForTimeout(1500); await shot('12_wide');
+await page.setViewportSize({ width: 1280, height: 720 }); await page.waitForTimeout(1500); await shot('16_wide');
 console.log('エラー', errors.length, errors); await b.close(); if (errors.length) process.exit(1);
